@@ -78,7 +78,9 @@
 
 "use strict";
 
-const { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, appendFileSync } = require("node:fs");
+const {
+    closeSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync, appendFileSync,
+} = require("node:fs");
 const { dirname, join } = require("node:path");
 
 // ---------------------------------------------------------------------------
@@ -111,6 +113,18 @@ const MESSAGES = new Set(Object.values(STATE_TABLE).map((s) => s.message));
 // `::error::` workflow command early.
 function oneLine(value) {
     return String(value).replace(/[\r\n\u0000-\u001f\u007f]/g, " ");
+}
+
+// gitCommitId - the commit id an API response reports, admitted only if it is
+// a Git object name: 40 lowercase hex digits (SHA-1) or 64 (SHA-256). Anything
+// else returns "". The id is untrusted network data that is written into
+// $GITHUB_STEP_SUMMARY and the step log; checking its shape at this one choke
+// point means no other byte of the response can reach a file (CWE-912, CodeQL
+// js/http-to-file-access). oneLine alone stopped line forgery but still let
+// arbitrary response text through.
+const GIT_OBJECT_NAME = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+function gitCommitId(value) {
+    return typeof value === "string" && GIT_OBJECT_NAME.test(value) ? value : "";
 }
 
 // normaliseState - anything not in the table becomes `unknown`, never success.
@@ -526,24 +540,41 @@ function resolveIntent({ label, laneResult, artifact }) {
         };
     };
 
-    if (!existsSync(artifact) || !statSync(artifact).isFile()) {
-        return grey(`the lane artifact ${artifact} is missing, so a "success" lane cannot be trusted`);
-    }
-
-    // A file that exists, is regular, and still cannot be read (EACCES, a
-    // TOCTOU deletion between the stat above and here, an I/O error) is not a
-    // crash: it is evidence that cannot be checked, so the badge goes grey and
-    // the errno is named. Throwing here would exit 1 with a stack trace and no
-    // badge, which reads as "the publisher is broken" rather than "the lane
-    // evidence is unreadable" - and grey is the honest state either way.
-    let text;
-    try {
-        text = readFileSync(artifact, "utf8");
-    } catch (err) {
-        return grey(
+    // Open once, then check and read through the same descriptor. Checking the
+    // path (existsSync/statSync) and then reading the path again is a
+    // time-of-check/time-of-use race (CWE-367, CodeQL js/file-system-race):
+    // the file can be swapped between the two calls, and the bytes read would
+    // not be the bytes checked. fstat on the open descriptor describes exactly
+    // the file that is then read.
+    //
+    // A file that exists and still cannot be read (EACCES, an I/O error) is
+    // not a crash: it is evidence that cannot be checked, so the badge goes
+    // grey and the errno is named. Throwing here would exit 1 with a stack
+    // trace and no badge, which reads as "the publisher is broken" rather than
+    // "the lane evidence is unreadable" - and grey is the honest state either way.
+    const missing = () =>
+        grey(`the lane artifact ${artifact} is missing, so a "success" lane cannot be trusted`);
+    const unreadable = (err) =>
+        grey(
             `the lane artifact ${artifact} could not be read (${err && err.code ? err.code : String(err)}),` +
                 ` so a "success" lane cannot be trusted`,
         );
+    let fd;
+    try {
+        fd = openSync(artifact, "r");
+    } catch (err) {
+        // ENOENT/ENOTDIR: no such file. EISDIR: platforms that refuse to open a
+        // directory; the old path check reported a non-regular file as missing too.
+        return err && ["ENOENT", "ENOTDIR", "EISDIR"].includes(err.code) ? missing() : unreadable(err);
+    }
+    let text;
+    try {
+        if (!fstatSync(fd).isFile()) return missing();
+        text = readFileSync(fd, "utf8");
+    } catch (err) {
+        return unreadable(err);
+    } finally {
+        closeSync(fd);
     }
     const verdict = inspectBadge(text, label);
     if (!verdict.ok) {
@@ -754,7 +785,12 @@ function setOutput(key, value) {
 function finish({ label, dest, branch, intent, action, commit, faults }) {
     const entry = STATE_TABLE[intent.state];
     const where = oneLine(`${dest} on ${branch}`);
-    const commitId = oneLine(commit || "");
+    const commitId = gitCommitId(commit);
+    if (commit && !commitId) {
+        console.log(
+            "::warning::the API reported a commit id that is not a Git SHA; it is left out of the log and summary",
+        );
+    }
 
     if (action === "unchanged") {
         console.log(
