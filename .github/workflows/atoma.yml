@@ -190,7 +190,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/atoma-toolchain/idris2
-          key: idris2-b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b-${{ hashFiles('ci/idris2-chez.debs.sha256','scripts/atoma-ci-toolchain.sh','scripts/atoma-idris-prefix.sh') }}
+          key: idris2-b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/idris2-chez.debs.sha256','scripts/atoma-ci-toolchain.sh','scripts/atoma-idris-prefix.sh') }}
       - name: Provision pinned proof tools
         env:
           ATOMA_IDRIS_CACHE_HIT: ${{ steps.idris-prefix.outputs.cache-hit }}
@@ -200,7 +200,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/atoma-coq-debs
           key: coq-8.18-debs-${{ hashFiles('ci/coq-8.18.debs.sha256') }}
+      - name: Cache built ECHIDNA binary
+        id: echidna-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/atoma-replay-toolchain/echidna-bin
+          key: echidna-2ab7574ae1e574b0e881422fde6252bf79dea178-rust1.99.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/atoma-ci-replay-toolchain.sh','scripts/atoma-echidna-prefix.sh') }}
       - name: Provision independent replay tools
+        env:
+          ATOMA_ECHIDNA_CACHE_HIT: ${{ steps.echidna-bin.outputs.cache-hit }}
         run: bash scripts/atoma-ci-replay-toolchain.sh
       - name: Provision pinned Proven Tests and Benches contract
         run: bash scripts/setup-atoma-proven-tests.sh "$RUNNER_TEMP/proven-tests"
@@ -242,7 +250,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/atoma-toolchain/idris2
-          key: idris2-b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b-${{ hashFiles('ci/idris2-chez.debs.sha256','scripts/atoma-ci-toolchain.sh','scripts/atoma-idris-prefix.sh') }}
+          key: idris2-b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/idris2-chez.debs.sha256','scripts/atoma-ci-toolchain.sh','scripts/atoma-idris-prefix.sh') }}
       - name: Provision pinned proof tools
         env:
           ATOMA_IDRIS_CACHE_HIT: ${{ steps.idris-prefix.outputs.cache-hit }}
@@ -252,7 +260,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/atoma-coq-debs
           key: coq-8.18-debs-${{ hashFiles('ci/coq-8.18.debs.sha256') }}
+      - name: Cache built ECHIDNA binary
+        id: echidna-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/atoma-replay-toolchain/echidna-bin
+          key: echidna-2ab7574ae1e574b0e881422fde6252bf79dea178-rust1.99.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/atoma-ci-replay-toolchain.sh','scripts/atoma-echidna-prefix.sh') }}
       - name: Provision source-model replay tools
+        env:
+          ATOMA_ECHIDNA_CACHE_HIT: ${{ steps.echidna-bin.outputs.cache-hit }}
         run: bash scripts/atoma-ci-replay-toolchain.sh
       - name: Provision pinned Proven Tests and Benches contract
         run: bash scripts/setup-atoma-proven-tests.sh "$RUNNER_TEMP/proven-tests"
@@ -285,7 +301,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/atoma-coq-debs
           key: coq-8.18-debs-${{ hashFiles('ci/coq-8.18.debs.sha256') }}
+      - name: Cache built ECHIDNA binary
+        id: echidna-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/atoma-replay-toolchain/echidna-bin
+          key: echidna-2ab7574ae1e574b0e881422fde6252bf79dea178-rust1.99.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/atoma-ci-replay-toolchain.sh','scripts/atoma-echidna-prefix.sh') }}
       - name: Provision pinned replay tools
+        env:
+          ATOMA_ECHIDNA_CACHE_HIT: ${{ steps.echidna-bin.outputs.cache-hit }}
         run: bash scripts/atoma-ci-replay-toolchain.sh
       - name: Build the actual Atoma emitter
         working-directory: tools/atoma
@@ -369,7 +393,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/atoma-chez-debs
           key: idris2-chez-debs-${{ hashFiles('ci/idris2-chez.debs.sha256') }}
-      - name: Must-fail fixtures (flipped sha, truncated or extra-byte .deb, altered Idris prefix, wrong version)
+      - name: Must-fail fixtures (flipped sha, truncated or extra-byte .deb, altered Idris prefix or ECHIDNA binary, missing manifest, extra file, wrong version)
         run: bash scripts/atoma-toolchain-selftest.sh "$RUNNER_TEMP/atoma-agda-debs" "$RUNNER_TEMP/atoma-chez-debs"
 
   soundness:
