@@ -14,11 +14,11 @@ the entire transitive system environment.
 | Tool | CI input | Integrity / local comparison
 | Zig | 0.15.2 official x86_64 Linux archive | SHA-256 pinned in installer; same version locally
 | Z3 | 4.13.3 official x86_64 glibc 2.35 archive | SHA-256 pinned in installer; local Debian 4.13.3-1 also exercised
-| Idris2 | commit `b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b`, Chez bootstrap; the built prefix is restored from `actions/cache` after the first build | Exact fetched commit and `0.8.0-b6cbc25d5` version checked at build; on every cache hit `idris2.manifest.sha256` (file list and SHA-256 of every file) and the exact version string are re-checked. Trust-on-first-build, see below. Same compiler/runtime profile required by both native consumer gates
+| Idris2 | commit `b6cbc25d5cd2ef2a250556266fd7b68dfc360f8b`, Chez bootstrap; the built prefix is restored from `actions/cache` (keyed by runner OS and arch) after the first build | Exact fetched commit and `0.8.0-b6cbc25d5` version checked at build; on every cache hit `idris2.manifest.sha256` (file list and SHA-256 of every file) and the exact version string are re-checked. Trust-on-first-build, see below. Same compiler/runtime profile required by both native consumer gates
 | Chez (Idris2 bootstrap and runtime) | Ubuntu Noble `chezscheme=9.5.8+dfsg-1`, `libgmp-dev` and `libgmpxx4ldbl` `2:6.3.0+dfsg-2ubuntu6.1`, exact `.deb` closure in `ci/idris2-chez.debs.sha256` | Every `.deb` fetched from the archive (retries) or one fixed snapshot, `sha256sum --check --strict` of the whole set before any `dpkg -i`; no live apt resolve
 | Agda | Ubuntu Noble `agda-bin=2.6.3-1build1` with its 74-package `libghc-*`/`ghc` closure, exact `.deb` set in `ci/agda-2.6.3.debs.sha256` | Same fetch, whole-set SHA-256 check and `dpkg -i` as Chez; `agda --version` must read `Agda version 2.6.3`. Local Debian 2.6.4.3-1+b2 is a separate recorded profile
 | Coq replay | Ubuntu Noble `coq=8.18.0+dfsg-1build2`, exact `.deb` closure in `ci/coq-8.18.debs.sha256` | Same provisioner as Agda and Chez; `coqc --version` must read 8.18.0. Local Rocq 9.2 is a separate recorded profile
-| ECHIDNA | `2ab7574ae1e574b0e881422fde6252bf79dea178`, locked release build, Rust 1.99.0 | No default optional prover features; local build uses Rust 1.99.1. This consumes the existing Rust verifier; it adds no Rust implementation proof claim
+| ECHIDNA | `2ab7574ae1e574b0e881422fde6252bf79dea178`, locked release build, Rust 1.99.0; only the built `echidna` binary is restored from `actions/cache` after the first build | Commit `rev-parse` and `--locked` checked at build; on every cache hit `echidna.manifest.sha256` (exact file list, no symlinks, SHA-256) and the exact `echidna --version` string (`echidna 2.3.0`) are re-checked before the binary reaches PATH. Trust-on-first-build, see below. No default optional prover features; local build uses Rust 1.99.1. This consumes the existing Rust verifier; it adds no Rust implementation proof claim
 | Actions | checkout v7.0.1, upload-artifact v7.0.2 | Immutable commits recorded by `gh actions-lock` in `actions.lock`; no credential persistence; read-only repository token
 |===
 
@@ -69,7 +69,7 @@ built Idris2 prefix is cached.
   preinstalled on the runner image); method in each lock header. Agda and Chez
   overlap on `libgmp-dev`/`libgmpxx4ldbl` at the same version.
 * Idris2 prefix: `actions/cache` (pinned `55cc834...`, v6.1.0) of
-  `$RUNNER_TEMP/atoma-toolchain/idris2`, keyed on the Idris2 commit and the
+  `$RUNNER_TEMP/atoma-toolchain/idris2`, keyed on the Idris2 commit, the runner OS and architecture (a native build) and the
   hashes of `ci/idris2-chez.debs.sha256`, `scripts/atoma-ci-toolchain.sh` and
   `scripts/atoma-idris-prefix.sh`. Chez is still installed from its cached
   `.deb`s on a hit, because the installed `idris2` launcher runs under it.
@@ -81,15 +81,17 @@ built Idris2 prefix is cached.
   _before_ executing the restored `idris2`. A failed check is fatal; the repair
   is to delete the cache entry or change a key input.
 
+* ECHIDNA binary: `actions/cache` (pinned `55cc834...`, v6.1.0) of `$RUNNER_TEMP/atoma-replay-toolchain/echidna-bin`, keyed on the ECHIDNA commit, Rust version, runner OS and architecture (a native binary) and the hashes of `scripts/atoma-ci-replay-toolchain.sh` and `scripts/atoma-echidna-prefix.sh`; no restore-keys. On a hit rustup, the git fetch and cargo are skipped and `libssl-dev pkg-config` are not installed (build-only). `scripts/atoma-echidna-prefix.sh` is a sibling of the Idris verifier with the same write-manifest, verify, assert-version and `--self-test` interface; its must-fail fixtures (altered byte, missing manifest, extra file, wrong version, plus an untouched control) run in `toolchain_pin_selftest`.
+
 === Trust-on-first-build (ASSUMED boundary)
 
-The manifest is produced by the job that built the prefix and travels in the
+The manifest is produced by the job that built the prefix or binary and travels in the
 same cache entry. The check catches corruption, partial restores and any
 altered, added or removed file. It does *not* catch a tampered cache entry that
 carries a matching manifest. GitHub's cache scoping (an entry is readable only
 from the same repository, and from a pull-request ref only the base and default
 branch caches plus its own) is the integrity boundary here; this is recorded as
-`ASSUMED`, not checked. The `.deb` closures have no such gap: their hashes live
+`ASSUMED`, not checked. Both native-build cache keys include the runner OS and architecture, so a prefix or binary is not restored onto a different platform. The `.deb` closures have no such gap: their hashes live
 in the repository.
 
 === Other recorded assumptions
