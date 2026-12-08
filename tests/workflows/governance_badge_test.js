@@ -132,6 +132,13 @@ function createApi(options = {}) {
         return `${prefix}-${state.counter}`;
     }
 
+    // Commit ids are real Git object names: the helper admits only 40/64 hex
+    // digits into its log and summary, so a fake "commit-N" would be dropped.
+    function nextCommitSha() {
+        state.counter += 1;
+        return state.counter.toString(16).padStart(40, "c");
+    }
+
     function routeOf(method, pathname) {
         if (pathname === `/repos/${state.repo}`) return "repo";
         if (pathname.includes("/contents/")) return method === "PUT" ? "contents-put" : "contents-get";
@@ -239,7 +246,7 @@ function createApi(options = {}) {
                 state.file = { sha: nextSha("sha"), bytes: Buffer.from(body.content, "base64") };
                 return send(res, created ? 201 : 200, {
                     content: { sha: state.file.sha },
-                    commit: { sha: nextSha("commit") },
+                    commit: { sha: nextCommitSha() },
                 });
             }
 
@@ -256,7 +263,7 @@ function createApi(options = {}) {
             }
 
             case "commits-post": {
-                const sha = nextSha("commit");
+                const sha = nextCommitSha();
                 state.commits.set(sha, body.tree);
                 const parents = state.commitParents === null ? body.parents : state.commitParents;
                 return send(res, 201, { sha, tree: { sha: body.tree }, parents });
@@ -545,7 +552,7 @@ async function main() {
                 equal(Buffer.from(puts[0].body.content, "base64").toString(), FAILURE_BADGE, "the published bytes are the red badge");
                 equal(api.state.file.bytes.toString(), FAILURE_BADGE, "the branch now carries the red badge");
                 check(/published/.test(out.stdout), "stdout must report publication");
-                check(/commit=commit-/.test(out.stdout), "stdout must report the commit");
+                check(/commit=[0-9a-f]{40}\b/.test(out.stdout), "stdout must report the commit");
             });
             await api.close();
         }
@@ -1610,6 +1617,29 @@ async function main() {
                 check(out.stdout.includes("could not write $GITHUB_OUTPUT"), "the output failure is visible");
             });
         }
+
+        // Response data reaches $GITHUB_STEP_SUMMARY only as a Git object name
+        // (CodeQL js/http-to-file-access). A forged commit id is dropped from
+        // the summary and the log, the drop is announced, and the publication
+        // result itself is unchanged.
+        await testWithApi("a non-SHA commit id from the API never reaches the summary or the log", {
+            branchExists: true, fileBytes: FAILURE_BADGE,
+        }, async (api, url) => {
+            const forged = "deadbeef | **injected** |\n[x](https://example.invalid)";
+            api.state.script.set("contents-put", [{
+                status: 200,
+                body: { content: { sha: "sha-forged" }, commit: { sha: forged } },
+            }]);
+            const summary = join(work, "forged-summary.md");
+            writeFileSync(summary, "");
+            const out = await runAsync(publishArgs(url, goodArtifact), { GITHUB_STEP_SUMMARY: summary });
+            equal(out.code, 0, out.stderr);
+            const text = readFileSync(summary, "utf8");
+            check(text.includes("### Governance badge"), "the summary still records the decision");
+            check(!text.includes("injected") && !text.includes("deadbeef"), "no byte of the forged id reaches the summary");
+            check(!out.stdout.includes("injected") && !/commit=/.test(out.stdout), "no forged id reaches the log");
+            check(out.stdout.includes("::warning::the API reported a commit id that is not a Git SHA"), "the drop is announced");
+        });
 
         // stage: the Pages route (no branch write, so the Branch-Floor ruleset is satisfied)
         const stageDir = join(work, "stage-out");
