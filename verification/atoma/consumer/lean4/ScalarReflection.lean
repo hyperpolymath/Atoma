@@ -35,3 +35,31 @@ theorem reflection_sound {A : Type} (eq : A → A → Bool)
 
 #print axioms allBefore_sound
 #print axioms reflection_sound
+
+namespace ByteRange
+
+def le : Nat → Nat → Bool
+  | 0, _ => true
+  | _ + 1, 0 => false
+  | a + 1, b + 1 => le a b
+
+theorem strict_flip (a b : Nat) : le (a + 1) b = !(le b a) := by
+  induction b generalizing a with
+  | zero => cases a <;> rfl
+  | succ b ih =>
+    cases a with
+    | zero => rfl
+    | succ a => exact ih a
+
+def pick {A : Type} : Bool → A → A → A
+  | true, yes, _ => yes
+  | false, _, no => no
+
+theorem range_refines {A : Type} (lo hi x : Nat) (yes no : A) :
+    pick (le lo x && le (x + 1) hi) yes no =
+    pick (le (x + 1) lo) no (pick (le hi x) no yes) := by
+  rw [strict_flip x hi, strict_flip x lo]
+  cases le lo x <;> cases le hi x <;> rfl
+
+#print axioms range_refines
+end ByteRange

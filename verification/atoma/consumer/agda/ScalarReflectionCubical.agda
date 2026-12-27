@@ -3,6 +3,7 @@
 {-# OPTIONS --safe --cubical --double-check #-}
 module ScalarReflectionCubical where
 open import Agda.Builtin.Bool using (Bool; true)
+open import Agda.Builtin.Nat using (Nat)
 open import Agda.Builtin.Equality using (_≡_; refl)
 open import Agda.Builtin.Cubical.Path using (PathP)
 open import ScalarReflection
@@ -17,3 +18,7 @@ reflection-path : {A : Set} (eq : A → A → Bool) →
   (i : Fin n) → PathP (λ _ → A) (body i) (contract i)
 reflection-path eq eq-sound n body contract checked i =
   toPath (reflection-sound eq eq-sound n body contract checked i)
+
+range-path : {A : Set} (lo hi x : Nat) (yes no : A) →
+  PathP (λ _ → A) (inside lo hi x yes no) (outside lo hi x yes no)
+range-path lo hi x yes no = toPath (range-refines lo hi x yes no)

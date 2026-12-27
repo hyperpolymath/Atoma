@@ -262,6 +262,27 @@ Definition expected (post : contract) (x : nat) : nat :=
       if (x <? low) || (high <=? x) then x else (x + amount) mod 256
   end.
 
+Lemma strict_flip (a b : nat) : (a <? b) = negb (b <=? a).
+Proof.
+  destruct (a <? b) eqn:H.
+  - apply Nat.ltb_lt in H. now rewrite (proj2 (Nat.leb_gt b a) H).
+  - apply Nat.ltb_ge in H. now rewrite (proj2 (Nat.leb_le b a) H).
+Qed.
+
+(* The compatible Agda guard theorem instantiated at the interpreter.
+   The arm obligations remain explicit, including wrapping arithmetic. *)
+Theorem range_refines : forall low high x amount yes no,
+  evaluate yes x = (x + amount) mod 256 ->
+  evaluate no x = x ->
+  evaluate (range_branch low high yes no) x =
+    expected (add_in_range low high amount) x.
+Proof.
+  intros low high x amount yes no Hyes Hno.
+  cbn [evaluate expected].
+  rewrite Hyes, Hno, (strict_flip x high), (strict_flip x low).
+  destruct (low <=? x), (high <=? x); reflexivity.
+Qed.
+
 Definition run (bytes : list nat) (x : nat) : option (nat * nat) :=
   match parse bytes with
   | Some (e, post) => Some (evaluate e x, expected post x)

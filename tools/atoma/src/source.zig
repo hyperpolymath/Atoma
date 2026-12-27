@@ -711,7 +711,8 @@ test "range contract refuses unsupported tokens at the annotation location" {
         .{ .formula = "if 65 <= byte < 91 then byte +% 32 else other", .offending = "other" },
         .{ .formula = "if 65 <= byte < 91 then byte +% 32 else byte +% 0", .offending = "+% 0" },
     };
-    const prefix = "///  @ensures\t  result == ";
+    // Zig rejects a raw tab in a doc comment before contract parsing.
+    const prefix = "///  @ensures   result == ";
     for (cases) |case| {
         var diag: Diagnostic = .{};
         const src = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}  \n{s}{s}; }}", .{ prefix, case.formula, ascii_function, ascii_body });
