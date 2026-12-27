@@ -25,7 +25,7 @@ mod provision 'build/just/provision.just'
 project := "atoma"
 OWNER := "hyperpolymath"
 REPO := "atoma"
-version := "0.1.0"
+version := "0.2.0-beta.1"
 tier := "infrastructure"  # 1 | 2 | infrastructure
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -35,6 +35,10 @@ tier := "infrastructure"  # 1 | 2 | infrastructure
 # Show all available recipes with descriptions
 default:
     @just --list --unsorted
+
+# Verify one closed byte export with a fresh evidence directory (Linux x86-64).
+verify-byte source evidence:
+    bash scripts/atoma-verify-byte.sh "$1" "$2"
 
 # Show detailed help for a specific recipe
 help recipe="":

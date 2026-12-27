@@ -33,6 +33,8 @@ Definition next_symbol (bytes : list nat) : option (string * list nat) :=
   match bytes with
   | [] => None
   | 43 :: 37 :: rest => Some ("+%", rest)
+  | 62 :: 61 :: rest => Some (">=", rest)
+  | 60 :: rest => Some ("<", rest)
   | c :: rest =>
       if ScalarSource.wordchar c then Some (ScalarSource.take_word bytes)
       else if existsb (Nat.eqb c) [40; 41; 46; 58; 59; 123; 125]
@@ -119,17 +121,36 @@ Fixpoint contract_words (fuel : nat) (bytes : list nat) : option (list string) :
       option_map (cons word) (contract_words fuel' tail)
   end.
 
-Definition parse_contract (parameter : string) (line : list nat) : option nat :=
+Inductive contract :=
+| add_everywhere (amount : nat)
+| add_in_range (low high amount : nat).
+
+Definition bounds (lower upper : string) : option (nat * nat) :=
+  match byte_literal lower, byte_literal upper with
+  | Some low, Some high => if low <? high then Some (low, high) else None
+  | _, _ => None
+  end.
+
+Definition parse_contract (parameter : string) (line : list nat) : option contract :=
   match contract_words (List.length line) line with
   | Some ["@ensures"; "result"; "=="; name; "+%"; literal] =>
-      if String.eqb parameter name then byte_literal literal else None
+      if String.eqb parameter name then option_map add_everywhere (byte_literal literal) else None
+  | Some ["@ensures"; "result"; "=="; "if"; lower; "<="; name; "<"; upper;
+          "then"; yes; "+%"; literal; "else"; no] =>
+      if String.eqb parameter name && String.eqb parameter yes && String.eqb parameter no
+      then match bounds lower upper, byte_literal literal with
+           | Some (low, high), Some amount => Some (add_in_range low high amount)
+           | _, _ => None
+           end
+      else None
   | _ => None
   end.
 
 Inductive expression :=
 | parameter_value
 | byte_constant (value : nat)
-| wrapping_add (lhs rhs : expression).
+| wrapping_add (lhs rhs : expression)
+| range_branch (low high : nat) (yes no : expression).
 
 Definition has_byte_operand (e : expression) : bool :=
   match e with byte_constant _ => false | _ => true end.
@@ -177,13 +198,34 @@ Fixpoint parse_expression (depth : nat) (parameter : string)
       end
   end.
 
+(* A branch is the entire return expression. Neither arm may hide a call,
+   a nested conditional, or an expression with no runtime byte operand. *)
+Definition parse_return (parameter : string) (tokens : list string)
+    : option (expression * list string) :=
+  match tokens with
+  | "if" :: "(" :: lhs :: ">=" :: lower :: "and" :: rhs :: "<" :: upper :: ")" :: rest =>
+      if String.eqb parameter lhs && String.eqb parameter rhs
+      then match bounds lower upper, parse_expression 16 parameter rest with
+           | Some (low, high), Some (yes, "else" :: other) =>
+               match parse_expression 16 parameter other with
+               | Some (no, tail) =>
+                   if has_byte_operand yes && has_byte_operand no
+                   then Some (range_branch low high yes no, tail) else None
+               | _ => None
+               end
+           | _, _ => None
+           end
+      else None
+  | _ => parse_expression 16 parameter tokens
+  end.
+
 Definition parse_module (line : list nat) (tokens : list string)
-    : option (string * (expression * nat)) :=
+    : option (string * (expression * contract)) :=
   match tokens with
   | "export" :: "fn" :: name :: "(" :: parameter :: ":" :: "u8" :: ")" ::
     "callconv" :: "(" :: "." :: "c" :: ")" :: "u8" :: "{" :: "return" :: rest =>
       if identifier name && identifier parameter && negb (String.eqb name parameter)
-      then match parse_expression 16 parameter rest, parse_contract parameter line with
+      then match parse_return parameter rest, parse_contract parameter line with
            | Some (e, [";"; "}"]), Some n => Some (name, (e, n))
            | _, _ => None
            end
@@ -191,7 +233,7 @@ Definition parse_module (line : list nat) (tokens : list string)
   | _ => None
   end.
 
-Definition parse_named (bytes : list nat) : option (string * (expression * nat)) :=
+Definition parse_named (bytes : list nat) : option (string * (expression * contract)) :=
   if (List.length bytes <=? 2048) && valid_bytes bytes then
     match lex (List.length bytes) bytes with
     | Some (documentation line :: rest) =>
@@ -200,7 +242,7 @@ Definition parse_named (bytes : list nat) : option (string * (expression * nat))
     end
   else None.
 
-Definition parse (bytes : list nat) : option (expression * nat) :=
+Definition parse (bytes : list nat) : option (expression * contract) :=
   option_map snd (parse_named bytes).
 
 Fixpoint evaluate (e : expression) (x : nat) : nat :=
@@ -208,21 +250,31 @@ Fixpoint evaluate (e : expression) (x : nat) : nat :=
   | parameter_value => x
   | byte_constant n => n
   | wrapping_add lhs rhs => (evaluate lhs x + evaluate rhs x) mod 256
+  | range_branch low high yes no =>
+      if (low <=? x) && (x <? high) then evaluate yes x else evaluate no x
+  end.
+
+(* State the postcondition independently in terms of the outside intervals. *)
+Definition expected (post : contract) (x : nat) : nat :=
+  match post with
+  | add_everywhere amount => (x + amount) mod 256
+  | add_in_range low high amount =>
+      if (x <? low) || (high <=? x) then x else (x + amount) mod 256
   end.
 
 Definition run (bytes : list nat) (x : nat) : option (nat * nat) :=
   match parse bytes with
-  | Some (e, add) => Some (evaluate e x, (x + add) mod 256)
+  | Some (e, post) => Some (evaluate e x, expected post x)
   | None => None
   end.
 
 Definition check (bytes : list nat) (body spec : nat -> nat) : option (bool * bool) :=
   match parse bytes with
   | None => None
-  | Some (e, add) =>
+  | Some (e, post) =>
       let domain := seq 0 256 in
       Some (forallb (fun x => Nat.eqb (evaluate e x) (body x)) domain,
-            forallb (fun x => Nat.eqb ((x + add) mod 256) (spec x)) domain)
+            forallb (fun x => Nat.eqb (expected post x) (spec x)) domain)
   end.
 
 Theorem check_agrees : forall bytes body spec,
@@ -231,13 +283,13 @@ Theorem check_agrees : forall bytes body spec,
 Proof.
   intros bytes body spec H x Hx.
   unfold check in H. unfold run.
-  destruct (parse bytes) as [[e add]|]; [|discriminate].
+  destruct (parse bytes) as [[e post]|]; [|discriminate].
   pose proof (f_equal (fun verdict =>
     match verdict with Some (b, _) => b | None => false end) H) as Hbody.
   pose proof (f_equal (fun verdict =>
     match verdict with Some (_, s) => s | None => false end) H) as Hspec.
   change (forallb (fun i => Nat.eqb (evaluate e i) (body i)) (seq 0 256) = true) in Hbody.
-  change (forallb (fun i => Nat.eqb ((i + add) mod 256) (spec i)) (seq 0 256) = true) in Hspec.
+  change (forallb (fun i => Nat.eqb (expected post i) (spec i)) (seq 0 256) = true) in Hspec.
   assert (Hin : In x (seq 0 256)).
   { apply in_seq. split; [apply Nat.le_0_l | exact Hx]. }
   rewrite forallb_forall in Hbody, Hspec.

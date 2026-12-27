@@ -6,6 +6,16 @@ The format is based on https://keepachangelog.com/en/1.1.0/[Keep a
 Changelog], and this project adheres to
 https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
+=== 0.2.0-beta.1 (unreleased)
+
+* Added a single command to check a closed byte function from a fresh source
+  snapshot through independent Coq interpretation and native replay.
+* Extended the Zig frontend, solver obligations and independent checker to
+  handle one range guard. Added ASCII case conversion and off-by-one controls.
+* The Proven decoder has bounded native evidence for 14,849 words. The Proven
+  and UAA pilots retain their Idris2 contracts and pure Zig boundaries.
+  Compiler refinement, full ownership proofs and v1 release checks remain open.
+
 === Atoma — Phase 0 (unreleased, 2026-10-22)
 
 The first executable slice of Atoma: a worked example whose Phase 0 gate runs end

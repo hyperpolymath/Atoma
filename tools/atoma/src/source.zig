@@ -10,10 +10,28 @@ const max_nodes = 63;
 const max_depth = 16;
 const max_tokens = 256;
 const NodeIndex = u8;
+const ensures = "@ensures";
 
 const Span = struct {
     start: usize,
     end: usize,
+};
+
+const Range = struct {
+    lower: u8,
+    upper: u8,
+
+    fn contains(self: Range, x: u8) bool {
+        return x >= self.lower and x < self.upper;
+    }
+
+    fn smt(self: Range, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("(and (bvuge x (_ bv{d} 8)) (bvult x (_ bv{d} 8)))", .{ self.lower, self.upper });
+    }
+
+    fn coq(self: Range, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("andb (Nat.leb {d} x) (Nat.ltb x {d})", .{ self.lower, self.upper });
+    }
 };
 
 const Expr = union(enum) {
@@ -21,6 +39,7 @@ const Expr = union(enum) {
     literal: u8,
     group: NodeIndex,
     add_wrap: struct { left: NodeIndex, right: NodeIndex },
+    branch: struct { range: Range, then_expr: NodeIndex, else_expr: NodeIndex },
 };
 
 const Node = struct {
@@ -56,6 +75,7 @@ const Body = struct {
             .literal => |n| n,
             .group => |child| self.evalNode(child, x),
             .add_wrap => |op| self.evalNode(op.left, x) +% self.evalNode(op.right, x),
+            .branch => |op| self.evalNode(if (op.range.contains(x)) op.then_expr else op.else_expr, x),
         };
     }
 
@@ -69,6 +89,15 @@ const Body = struct {
                 try self.smt(op.left, w);
                 try w.writeByte(' ');
                 try self.smt(op.right, w);
+                try w.writeByte(')');
+            },
+            .branch => |op| {
+                try w.writeAll("(ite ");
+                try op.range.smt(w);
+                try w.writeByte(' ');
+                try self.smt(op.then_expr, w);
+                try w.writeByte(' ');
+                try self.smt(op.else_expr, w);
                 try w.writeByte(')');
             },
         }
@@ -92,16 +121,49 @@ const Body = struct {
                 try w.writeAll(") mod 256");
                 if (operand) try w.writeByte(')');
             },
+            .branch => |op| {
+                try w.writeAll("(if ");
+                try op.range.coq(w);
+                try w.writeAll(" then ");
+                try self.coq(op.then_expr, w, false);
+                try w.writeAll(" else ");
+                try self.coq(op.else_expr, w, false);
+                try w.writeByte(')');
+            },
         }
     }
 };
 
 const Contract = struct {
     add: u8,
+    range: ?Range = null,
     span: Span,
 
     pub fn expected(self: Contract, x: u8) u8 {
+        if (self.range) |range| {
+            if (!range.contains(x)) return x;
+        }
         return x +% self.add;
+    }
+
+    fn smt(self: Contract, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (self.range) |range| {
+            try w.writeAll("(ite ");
+            try range.smt(w);
+            try w.writeByte(' ');
+        }
+        try w.print("(bvadd x (_ bv{d} 8))", .{self.add});
+        if (self.range != null) try w.writeAll(" x)");
+    }
+
+    fn coq(self: Contract, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (self.range) |range| {
+            try w.writeAll("(if ");
+            try range.coq(w);
+            try w.writeAll(" then ");
+        }
+        try w.print("(x + {d}) mod 256", .{self.add});
+        if (self.range != null) try w.writeAll(" else x)");
     }
 };
 
@@ -123,7 +185,9 @@ pub const Program = struct {
         try w.print("; atoma.source.u8.v1 source-blake3:{s}\n", .{hash});
         try w.writeAll("; Warrant only: frontend and compiler refinement remain trusted\n(set-logic QF_BV)\n(declare-fun x () (_ BitVec 8))\n(assert (not (= ");
         try self.body.smt(self.body.root(), w);
-        try w.print(" (bvadd x (_ bv{d} 8)))))\n(check-sat)\n", .{self.contract.add});
+        try w.writeByte(' ');
+        try self.contract.smt(w);
+        try w.writeAll(")))\n(check-sat)\n");
     }
 
     /// A closed finite-model theorem, not a Zig/compiler refinement proof or
@@ -134,7 +198,9 @@ pub const Program = struct {
         try w.print("(* atoma.source.u8.coq.v1 source-blake3:{s} *)\n", .{hash});
         try w.writeAll("From Coq Require Import Arith List Bool.\nDefinition body (x : nat) : nat := ");
         try self.body.coq(self.body.root(), w, false);
-        try w.print(".\nDefinition specification (x : nat) : nat := (x + {d}) mod 256.\n", .{self.contract.add});
+        try w.writeAll(".\nDefinition specification (x : nat) : nat := ");
+        try self.contract.coq(w);
+        try w.writeAll(".\n");
         try w.writeAll(
             \\Definition domain_check : bool :=
             \\  forallb (fun x => Nat.eqb (body x) (specification x)) (seq 0 256).
@@ -159,9 +225,14 @@ pub const Program = struct {
     pub fn emitCoqAudit(self: *const Program, w: *std.Io.Writer) !void {
         const hash = std.fmt.bytesToHex(self.source_hash, .lower);
         try w.print("(* atoma.source.u8.audit.v1 source-blake3:{s} *)\n", .{hash});
-        try w.writeAll("From Coq Require Import Arith.\nRequire Import AtomaProof.\nCheck (AtomaProof.atoma_u8 : forall x : nat, x < 256 -> ");
+        if (self.body.nodes[self.body.root()].expr == .branch or self.contract.range != null) {
+            try w.writeAll("From Coq Require Import Arith Bool.\n");
+        } else try w.writeAll("From Coq Require Import Arith.\n");
+        try w.writeAll("Require Import AtomaProof.\nCheck (AtomaProof.atoma_u8 : forall x : nat, x < 256 -> ");
         try self.body.coq(self.body.root(), w, false);
-        try w.print(" = (x + {d}) mod 256).\nPrint Assumptions AtomaProof.atoma_u8.\n", .{self.contract.add});
+        try w.writeAll(" = ");
+        try self.contract.coq(w);
+        try w.writeAll(").\nPrint Assumptions AtomaProof.atoma_u8.\n");
     }
 };
 
@@ -217,6 +288,57 @@ const Cursor = struct {
             return self.refuse(self.pos, "quoted, discard, and primitive names are outside the profile");
         self.pos += 1;
         return name;
+    }
+
+    fn lowerReturn(self: *Cursor, body: *Body, input: []const u8, node: Ast.Node.Index) error{UnsupportedSource}!NodeIndex {
+        const ast = self.ast;
+        const branch = ast.fullIf(node) orelse return self.lowerExpr(body, input, node, 1);
+        if (branch.payload_token) |token| return self.refuse(token - 1, "captures are outside the range branch profile");
+        if (branch.error_token) |token| return self.refuse(token - 1, "captures are outside the range branch profile");
+        const else_node = branch.ast.else_expr.unwrap() orelse
+            return self.refuse(ast.lastToken(branch.ast.then_expr) + 1, "the range branch requires an else expression");
+
+        const condition = branch.ast.cond_expr;
+        if (ast.nodeTag(condition) != .bool_and)
+            return self.refuse(ast.nodeMainToken(condition), "expected a guard of the form <parameter> >= <lower> and <parameter> < <upper>");
+        const lower_cmp, const upper_cmp = ast.nodeData(condition).node_and_node;
+        const lower_bound = try self.lowerBound(input, lower_cmp, .greater_or_equal, "expected >= for the lower bound");
+        const upper_bound = try self.lowerBound(input, upper_cmp, .less_than, "expected < for the upper bound");
+        if (lower_bound >= upper_bound) {
+            const upper_literal = ast.nodeData(upper_cmp).node_and_node[1];
+            return self.refuse(ast.nodeMainToken(upper_literal), "the range must have a strictly smaller lower bound");
+        }
+
+        const then_expr = try self.lowerExpr(body, input, branch.ast.then_expr, 2);
+        const else_expr = try self.lowerExpr(body, input, else_node, 2);
+        if (!body.nodes[then_expr].has_input)
+            return self.refuse(ast.firstToken(branch.ast.then_expr), "the then expression must use the declared u8 parameter");
+        if (!body.nodes[else_expr].has_input)
+            return self.refuse(ast.firstToken(else_node), "the else expression must use the declared u8 parameter");
+
+        const token = branch.ast.if_token;
+        if (body.len == max_nodes) return self.refuse(token, "expression exceeds 63 nodes");
+        return body.append(.{
+            .expr = .{ .branch = .{
+                .range = .{ .lower = lower_bound, .upper = upper_bound },
+                .then_expr = then_expr,
+                .else_expr = else_expr,
+            } },
+            .span = .{ .start = tokenSpan(ast, token).start, .end = body.nodes[else_expr].span.end },
+            .has_input = true,
+        });
+    }
+
+    fn lowerBound(self: *Cursor, input: []const u8, node: Ast.Node.Index, comparison: Ast.Node.Tag, reason: []const u8) error{UnsupportedSource}!u8 {
+        const ast = self.ast;
+        if (ast.nodeTag(node) != comparison) return self.refuse(ast.nodeMainToken(node), reason);
+        const input_node, const bound_node = ast.nodeData(node).node_and_node;
+        const input_token = ast.nodeMainToken(input_node);
+        if (ast.nodeTag(input_node) != .identifier or !std.mem.eql(u8, ast.tokenSlice(input_token), input))
+            return self.refuse(input_token, "expected the declared u8 parameter in the guard");
+        const bound_token = ast.nodeMainToken(bound_node);
+        if (ast.nodeTag(bound_node) != .number_literal) return self.refuse(bound_token, canonical_byte_reason);
+        return parseDecimalByte(ast.tokenSlice(bound_token)) orelse return self.refuse(bound_token, canonical_byte_reason);
     }
 
     fn lowerExpr(self: *Cursor, body: *Body, input: []const u8, node: Ast.Node.Index, depth: usize) error{UnsupportedSource}!NodeIndex {
@@ -291,7 +413,9 @@ pub fn lower(alloc: Allocator, src: []const u8, diagnostic: ?*Diagnostic) !Progr
     var post_token: ?Ast.TokenIndex = null;
     while (ast.tokenTag(c.pos) == .doc_comment) : (c.pos += 1) {
         const comment = std.mem.trim(u8, c.text()[3..], " \t\r");
-        if (std.mem.startsWith(u8, comment, "@ensures ")) {
+        if (std.mem.startsWith(u8, comment, ensures) and comment.len > ensures.len and
+            (comment[ensures.len] == ' ' or comment[ensures.len] == '\t'))
+        {
             if (post_token != null) {
                 diag.record(ast.tokenStart(c.pos), "duplicate @ensures clause");
                 return error.UnsupportedContract;
@@ -343,34 +467,83 @@ pub fn lower(alloc: Allocator, src: []const u8, diagnostic: ?*Diagnostic) !Progr
     const expr = ast.nodeData(statements[0]).opt_node.unwrap() orelse return c.refuse(return_token, "expected a return value");
     if (ast.firstToken(expr) != c.pos) return c.refuse(c.pos, "expected the return expression");
     var body: Body = .{};
-    _ = try c.lowerExpr(&body, input, expr, 1);
+    _ = try c.lowerReturn(&body, input, expr);
     c.pos = ast.lastToken(expr) + 1;
     try c.take(";");
     try c.take("}");
     if (ast.tokenTag(c.pos) != .eof) return c.refuse(c.pos, "expected the end of the closed module");
 
     const contract_span = tokenSpan(&ast, annotation);
-    const formula = std.mem.trim(u8, ast.tokenSlice(annotation)[3..], " \t\r")[9..];
-    const add = parseContract(formula, input) catch |err| {
-        diag.record(contract_span.start, "expected @ensures result == <parameter> +% <u8>");
-        return err;
-    };
+    const formula = std.mem.trimStart(u8, ast.tokenSlice(annotation)[3..], " \t\r")[ensures.len..];
+    const contract = try parseContract(formula, input, contract_span, diag);
     var hash: [32]u8 = undefined;
     var hasher = std.crypto.hash.Blake3.init(.{});
     hasher.update("atoma.source.u8.v1\n");
     hasher.update(src);
     hasher.final(&hash);
-    return .{ .body = body, .contract = .{ .add = add, .span = contract_span }, .source_hash = hash };
+    return .{ .body = body, .contract = contract, .source_hash = hash };
 }
 
-fn parseContract(formula: []const u8, input: []const u8) !u8 {
-    var words = std.mem.tokenizeAny(u8, formula, " \t\r");
-    for ([_][]const u8{ "result", "==", input, "+%" }) |want| {
-        if (!std.mem.eql(u8, words.next() orelse return error.UnsupportedContract, want)) return error.UnsupportedContract;
+const canonical_byte_reason = "expected a canonical decimal byte literal in 0..255";
+
+fn parseDecimalByte(word: []const u8) ?u8 {
+    if (word.len == 0 or (word.len > 1 and word[0] == '0')) return null;
+    for (word) |byte| {
+        if (!std.ascii.isDigit(byte)) return null;
     }
-    const add = std.fmt.parseInt(u8, words.next() orelse return error.UnsupportedContract, 0) catch return error.UnsupportedContract;
-    if (words.next() != null) return error.UnsupportedContract;
-    return add;
+    return std.fmt.parseInt(u8, word, 10) catch null;
+}
+
+const ContractCursor = struct {
+    words: std.mem.TokenIterator(u8, .any),
+    start: usize,
+    diag: *Diagnostic,
+
+    fn next(self: *ContractCursor) []const u8 {
+        return self.words.next() orelse "";
+    }
+
+    fn refuse(self: *ContractCursor, word: []const u8, reason: []const u8) error{UnsupportedContract} {
+        self.diag.record(self.start + self.words.index - word.len, reason);
+        return error.UnsupportedContract;
+    }
+
+    fn take(self: *ContractCursor, expected: []const []const u8) error{UnsupportedContract}!void {
+        for (expected) |want| {
+            const word = self.next();
+            if (!std.mem.eql(u8, word, want)) return self.refuse(word, "unexpected token in the @ensures clause");
+        }
+    }
+
+    fn decimalByte(self: *ContractCursor) error{UnsupportedContract}!u8 {
+        const word = self.next();
+        return parseDecimalByte(word) orelse return self.refuse(word, canonical_byte_reason);
+    }
+};
+
+fn parseContract(formula: []const u8, input: []const u8, span: Span, diag: *Diagnostic) error{UnsupportedContract}!Contract {
+    var c: ContractCursor = .{ .words = std.mem.tokenizeAny(u8, formula, " \t\r"), .start = span.end - formula.len, .diag = diag };
+    try c.take(&.{ "result", "==" });
+    var contract: Contract = .{ .add = undefined, .span = span };
+    const form = c.next();
+    if (std.mem.eql(u8, form, "if")) {
+        const lower_bound = try c.decimalByte();
+        try c.take(&.{ "<=", input, "<" });
+        const upper_word = c.next();
+        const upper_bound = parseDecimalByte(upper_word) orelse return c.refuse(upper_word, canonical_byte_reason);
+        if (lower_bound >= upper_bound) return c.refuse(upper_word, "the range must have a strictly smaller lower bound");
+        contract.range = .{ .lower = lower_bound, .upper = upper_bound };
+        try c.take(&.{ "then", input, "+%" });
+        contract.add = try c.decimalByte();
+        try c.take(&.{ "else", input });
+    } else {
+        if (!std.mem.eql(u8, form, input)) return c.refuse(form, "expected the declared u8 parameter or if in the @ensures clause");
+        try c.take(&.{"+%"});
+        const word = c.next();
+        contract.add = std.fmt.parseInt(u8, word, 0) catch return c.refuse(word, "expected an integer literal in 0..255");
+    }
+    if (c.words.next()) |word| return c.refuse(word, "unexpected trailing token in the @ensures clause");
+    return contract;
 }
 
 const good =
@@ -436,4 +609,116 @@ test "nested unsupported operations report the offending token" {
     }
     const deep = prefix ++ ("(" ** 16) ++ "x" ++ (")" ** 16) ++ "; }";
     try std.testing.expectError(error.UnsupportedSource, lower(std.testing.allocator, deep, null));
+}
+
+const ascii_contract = "/// @ensures result == if 65 <= byte < 91 then byte +% 32 else byte\n";
+const ascii_function = "export fn lowercase(byte: u8) callconv(.c) u8 { return ";
+const ascii_body = "if (byte >= 65 and byte < 91) byte +% 32 else byte";
+const ascii_source = ascii_contract ++ ascii_function ++ ascii_body ++ "; }";
+
+test "half-open ASCII range has matching closed obligations and exact byte boundaries" {
+    const p = try lower(std.testing.allocator, ascii_source, null);
+    try std.testing.expectEqual(@as(?u8, null), p.counterexample());
+    for ([_]u8{ 0, 64, 65, 90, 91, 255 }, [_]u8{ 0, 64, 97, 122, 91, 255 }) |input, expected| {
+        try std.testing.expectEqual(expected, p.body.eval(input));
+        try std.testing.expectEqual(expected, p.contract.expected(input));
+    }
+    const span = p.body.nodes[p.body.root()].span;
+    try std.testing.expectEqualStrings(ascii_body, ascii_source[span.start..span.end]);
+
+    const smt_expr = "(ite (and (bvuge x (_ bv65 8)) (bvult x (_ bv91 8))) (bvadd x (_ bv32 8)) x)";
+    const coq_expr = "(if andb (Nat.leb 65 x) (Nat.ltb x 91) then (x + 32) mod 256 else x)";
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try p.emit(&out.writer);
+    try std.testing.expect(std.mem.endsWith(u8, out.written(), "(assert (not (= " ++ smt_expr ++ " " ++ smt_expr ++ ")))\n(check-sat)\n"));
+    out.clearRetainingCapacity();
+    try p.emitCoq(&out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Definition body (x : nat) : nat := " ++ coq_expr ++ ".\nDefinition specification (x : nat) : nat := " ++ coq_expr ++ ".\n") != null);
+    out.clearRetainingCapacity();
+    try p.emitCoqAudit(&out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Check (AtomaProof.atoma_u8 : forall x : nat, x < 256 -> " ++ coq_expr ++ " = " ++ coq_expr ++ ").\n") != null);
+}
+
+test "range body and contract independently determine counterexamples" {
+    const body_off_by_one = ascii_contract ++ ascii_function ++ "if (byte >= 65 and byte < 92) byte +% 32 else byte; }";
+    const wrong_increment = "/// @ensures result == if 65 <= byte < 91 then byte +% 31 else byte\n" ++ ascii_function ++ ascii_body ++ "; }";
+    const wrong_contract_range = "/// @ensures result == if 65 <= byte < 90 then byte +% 32 else byte\n" ++ ascii_function ++ ascii_body ++ "; }";
+    const straight_body = ascii_contract ++ ascii_function ++ "byte; }";
+    const straight_contract = "/// @ensures result == byte +% 0\n" ++ ascii_function ++ ascii_body ++ "; }";
+    for ([_][]const u8{ body_off_by_one, wrong_increment, wrong_contract_range, straight_body, straight_contract }, [_]u8{ 91, 65, 90, 65, 65 }) |src, input| {
+        const p = try lower(std.testing.allocator, src, null);
+        try std.testing.expectEqual(@as(?u8, input), p.counterexample());
+    }
+}
+
+test "range branches retain group and wrapping addition semantics above signed byte range" {
+    const src =
+        \\/// @ensures result == if 0 <= x < 255 then x +% 255 else x
+        \\export fn adjust(x: u8) callconv(.c) u8 {
+        \\    return if (x >= 0 and x < 255) (0xff) +% (x +% 0) else (x);
+        \\}
+    ;
+    const p = try lower(std.testing.allocator, src, null);
+    try std.testing.expectEqual(@as(?u8, null), p.counterexample());
+    try std.testing.expectEqual(@as(u8, 255), p.body.eval(0));
+    try std.testing.expectEqual(@as(u8, 253), p.body.eval(254));
+    try std.testing.expectEqual(@as(u8, 255), p.body.eval(255));
+}
+
+test "range body refuses other comparisons, captures, nested branching, and invalid arms at source" {
+    const cases = [_]struct { expr: []const u8, offending: []const u8 }{
+        .{ .expr = "if (byte > 65 and byte < 91) byte else byte", .offending = "> 65" },
+        .{ .expr = "if (byte >= 65 and byte <= 91) byte else byte", .offending = "<= 91" },
+        .{ .expr = "if (byte >= 65 or byte < 91) byte else byte", .offending = "or byte" },
+        .{ .expr = "if (65 >= byte and byte < 91) byte else byte", .offending = "65 >=" },
+        .{ .expr = "if (byte >= 65 and other < 91) byte else byte", .offending = "other <" },
+        .{ .expr = "if (byte >= 0x41 and byte < 91) byte else byte", .offending = "0x41" },
+        .{ .expr = "if (byte >= 6_5 and byte < 91) byte else byte", .offending = "6_5" },
+        .{ .expr = "if (byte >= 065 and byte < 91) byte else byte", .offending = "065" },
+        .{ .expr = "if (byte >= 65 and byte < 256) byte else byte", .offending = "256" },
+        .{ .expr = "if (byte >= 65 and byte < 65) byte else byte", .offending = "65)" },
+        .{ .expr = "if (byte >= 0 and byte < 0) byte +% (2 + 3) else byte", .offending = "0)" },
+        .{ .expr = "if (byte >= 65 and byte < 91) |value| byte else byte", .offending = "|value|" },
+        .{ .expr = "if (byte >= 65 and byte < 91) byte else |err| byte", .offending = "|err|" },
+        .{ .expr = "if (byte >= 65 and byte < 91) if (byte >= 1 and byte < 2) byte else byte else byte", .offending = "if (byte >= 1" },
+        .{ .expr = "if (byte >= 65 and byte < 91) (byte) else 42", .offending = "42" },
+        .{ .expr = "if (byte >= 65 and byte < 91) 42 else byte", .offending = "42" },
+        .{ .expr = "if (byte >= 254 and byte < 255) byte +% lowercase(byte) else byte", .offending = "(byte) else" },
+        .{ .expr = "if (byte >= 0 and byte < 255) byte else byte +% (2 + 3)", .offending = "+ 3" },
+    };
+    for (cases) |case| {
+        var diag: Diagnostic = .{};
+        const src = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}{s}; }}", .{ ascii_contract, ascii_function, case.expr });
+        defer std.testing.allocator.free(src);
+        try std.testing.expectError(error.UnsupportedSource, lower(std.testing.allocator, src, &diag));
+        const offset = (ascii_contract ++ ascii_function).len + std.mem.indexOf(u8, case.expr, case.offending).?;
+        try std.testing.expectEqual(offset, diag.offset);
+        try std.testing.expectEqual(@as(usize, 2), diag.location(src).line);
+    }
+}
+
+test "range contract refuses unsupported tokens at the annotation location" {
+    const cases = [_]struct { formula: []const u8, offending: []const u8 }{
+        .{ .formula = "if 065 <= byte < 91 then byte +% 32 else byte", .offending = "065" },
+        .{ .formula = "if 0x41 <= byte < 91 then byte +% 32 else byte", .offending = "0x41" },
+        .{ .formula = "if 65 <= byte < 64 then byte +% 32 else byte", .offending = "64" },
+        .{ .formula = "if 65 <= byte < 256 then byte +% 32 else byte", .offending = "256" },
+        .{ .formula = "if 65 < byte < 91 then byte +% 32 else byte", .offending = "< byte" },
+        .{ .formula = "if 65 <= other < 91 then byte +% 32 else byte", .offending = "other" },
+        .{ .formula = "if 65 <= byte < 91 then other +% 32 else byte", .offending = "other" },
+        .{ .formula = "if 65 <= byte < 91 then byte +% 0x20 else byte", .offending = "0x20" },
+        .{ .formula = "if 65 <= byte < 91 then byte +% 32 else other", .offending = "other" },
+        .{ .formula = "if 65 <= byte < 91 then byte +% 32 else byte +% 0", .offending = "+% 0" },
+    };
+    const prefix = "///  @ensures\t  result == ";
+    for (cases) |case| {
+        var diag: Diagnostic = .{};
+        const src = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}  \n{s}{s}; }}", .{ prefix, case.formula, ascii_function, ascii_body });
+        defer std.testing.allocator.free(src);
+        try std.testing.expectError(error.UnsupportedContract, lower(std.testing.allocator, src, &diag));
+        const offset = prefix.len + std.mem.indexOf(u8, case.formula, case.offending).?;
+        try std.testing.expectEqual(offset, diag.offset);
+        try std.testing.expectEqual(@as(usize, 1), diag.location(src).line);
+    }
 }

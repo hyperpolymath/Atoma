@@ -138,8 +138,8 @@
   ; Meta: mapping meta-ecosystem-to-repo-deed. A minted repo keeps this
   ; clause (self-name pass applied) and edits it as its own.
   (meta
-    :version "0.1.0"
-    :last-updated "2026-11-07"
+    :version "0.2.0-beta.1"
+    :last-updated "2026-12-27"
     :type binary
     :languages ("Zig" "Idris2" "Agda" "Rust" "Shell")
     :license MPL-2.0

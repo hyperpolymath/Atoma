@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC-BY-SA-4.0
 // SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 = Atoma — soundness-first plan to v1
-:revdate: 2026-11-25
+:revdate: 2026-12-27
 :toc:
 
 Atoma is experimental. The release objective is a useful verifier for an
@@ -59,9 +59,18 @@ refinement or the full checker chain. #28 merged on 2026-11-24 after its require
 soundness and CI checks passed; consumer source checking and its evidence are
 in #30. The full-word decoder, registry state kernel and conditional wrapper
 profiles followed in #31–#33. The raw-alias counterexample is now explicit.
-The next bounded extension, #34, connects heap/borrow obligations to Proven's
-public entry and UAA's retained registration/destruction effects. Its source
-and native receipts remain subject to exact-head qualification.
+PR #34 connected heap/borrow obligations to Proven's public entry and UAA's
+retained registration/destruction effects. PRs #35–#39 advanced the pilot
+campaign, independent source interpretation and native observations.
+https://github.com/hyperpolymath/Atoma/actions/runs/51866572364[Run 51866572364]
+qualified the baseline through the bounded Proven decoder on `6ac074e`.
+
+The experimental 0.2.0-beta.1 candidate adds one conditional to the byte
+profile. Require independent body and contract checks, a concrete boundary
+counterexample, all 256 native outputs, rejected substitutions and both
+pilots on the candidate. The next R2 increment should bind a caller to a
+specific helper and reject a changed import even when the caller is identical.
+R3 still needs framing and lifetime preservation across stateful operations.
 
 All applicable rows must pass on the release commit. They are conjunctive
 gates, not a readiness percentage.
@@ -212,7 +221,7 @@ agent work.
 
 == Decoder and registry source binding (2026-11-25)
 
-R1/R2 now have an implementation under remote validation for two further source
+R1/R2 include two further source
 profiles: Proven's guarded decoder plus imported encoder, and UAA's generic
 registry state kernel. Both are called by the actual pure Zig FFI wrappers;
 Idris2 owns their ABI contracts. See
@@ -222,10 +231,10 @@ The new gates combine original-byte Coq interpretation, fresh native Idris/Zig
 comparisons and ECHIDNA/coqchk replay. The registry theory adds compatible Agda,
 axiom-free Lean witnesses and full Cubical paths. They do not establish whole
 wrapper effects, compiler correctness, pointer leases or cross-kernel transport.
-Their acceptance remains pending until exact-head consumer and Atoma runs pass.
+These scoped checks run with both pilots in hosted CI.
 
-The next R1 exit item remains a concrete alias counterexample and a checked
-ownership premise for callback/defer/finish. T1–T4 and S1–S6 stay open. The v1
+The alias counterexample is recorded. A general checked ownership premise for
+callback/defer/finish remains open. T1–T4 and S1–S6 stay open. The v1
 scope and person-week envelope above are unchanged; these deliberately narrow
 source profiles are evidence for the experimental MVP, not a shortcut to v1.
 
