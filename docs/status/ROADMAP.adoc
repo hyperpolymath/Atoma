@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: CC-BY-SA-4.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 = Atoma roadmap
-:revdate: 2026-11-25
+:revdate: 2026-12-27
 
 The active link:../plan/ULTRAPLAN.adoc[v1 plan] owns milestone acceptance and
 estimates. Atoma is experimental. There is no overall readiness percentage.
 
-== Observed state
+== Experimental 0.2.0-beta.1 candidate
+
+https://github.com/hyperpolymath/Atoma/actions/runs/51866572364[Run 51866572364]
+passed all 14 soundness jobs on `6ac074e`, including both pilots and the
+native decoder. Its 14,849 observations cover the 256 valid words and
+14,593 selected invalid words. The general decoder theorem concerns the
+model. Exhaustive native coverage applies only to the byte-input profile.
+
+The candidate adds a single command for conditional byte functions and
+requires fresh evidence for the ASCII case conversion, altered bounds,
+substituted model and substituted native export. Next extend the checked
+boundary to a call with an imported helper and reject a stale dependency.
+Stateful pointer lifetimes and general compiler refinement remain open.
+
+== Earlier evidence
 
 The repaired CLI and required soundness gate passed at
 `f87b7408ab43d82c555ca8487878f4f5d6ec606b` in hosted run
@@ -52,8 +66,8 @@ Cross-kernel correspondence and native pointer/lifetime premises remain open.
   not allocated objects; pointer-carrier correspondence remains separate.
 * UAA: qualify retained callback/context lifetimes, shared registrations,
   unregister and idle/busy destruction against the actual Zig declarations.
-* The shared heap/permission protocol and both source-bound pilot extensions are
-  implemented by PR #34; its exact head must pass the full required campaign.
+* PR #34 added the shared heap/permission protocol and both source-bound
+  pilot extensions. The current campaign reruns these checks on every change.
   See link:../decisions/ATOMA-HEAP-BOUNDARY.adoc[acceptance and remaining premises].
 * Second-language transfer spike before choosing the full sibling sequence.
 

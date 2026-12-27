@@ -31,7 +31,32 @@ and exercises failures for missing tools, stale executables and I/O errors.
 It also regenerates source-bound Coq model proofs, runs actual ECHIDNA,
 checks the compiled libraries with coqchk and audits theorem assumptions.
 Evidence is written to `build/atoma-evidence/`. The hosted workflow publishes
-the same evidence and is required on `main`.
+the same evidence. Its aggregate gate requires both pilots.
+
+== Try a conditional byte function
+
+The experimental `0.2.0-beta.1` candidate checks a closed Zig export against
+its own postcondition. On x86-64 Linux with the pinned replay tools installed,
+run these commands from the repository root.
+
+[source,bash]
+----
+(cd tools/atoma && zig build)
+just verify-byte examples/atoma/source-u8/ascii-lower.zig ./lower-evidence
+cat ./lower-evidence/receipt.json
+----
+
+The equivalent entry point is `bash scripts/atoma-verify-byte.sh SOURCE NEW_DIR`.
+Use a fresh directory on every run. Only run trusted sources and evidence.
+The command compiles and executes a native observer. The example maps ASCII
+`A` through `Z` to lowercase and preserves the other 230 inputs. Changing
+the body's upper bound from 91 to 90 exposes input 90, actual 90, expected
+122. A failed run can leave diagnostic files but no final receipt.
+
+The receipt ties together model replay, independent interpretation of the
+source bytes and all 256 results from one compiled export. Its status remains
+`INCOMPLETE`. See the link:docs/decisions/ATOMA-BYTE-TRANSLATION.adoc[profile]
+for syntax, execution assumptions and replay limits.
 
 == Experimental scalar MVP
 

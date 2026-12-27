@@ -16,16 +16,21 @@ cp verification/atoma/consumer/agda/ScalarReflection.agda "$work/"
 cp verification/atoma/consumer/agda/ScalarReflectionCubical.agda "$work/"
 cp verification/atoma/consumer/lean4/ScalarReflection.lean "$work/"
 cp verification/atoma/consumer/coq/ScalarSource.v "$work/"
+cp verification/atoma/consumer/coq/U8Source.v "$work/"
 (
     cd "$work"
     agda --safe --without-K --cubical-compatible --double-check --warning=error ScalarReflection.agda
     # Collect each independent leg's diagnostics, but every leg is mandatory.
     theory_failed=0
     if ! lean ScalarReflection.lean > "$out/lean-assumptions.txt" 2>&1; then theory_failed=1; fi
-    if [[ $(grep -c 'does not depend on any axioms' "$out/lean-assumptions.txt") != 2 ]]; then theory_failed=1; fi
+    if [[ $(grep -c 'does not depend on any axioms' "$out/lean-assumptions.txt") != 3 ]]; then theory_failed=1; fi
+    if ! grep -Fq "'ByteRange.range_refines' does not depend on any axioms" "$out/lean-assumptions.txt"; then theory_failed=1; fi
     if ! coqc -q ScalarSource.v > "$out/coq-assumptions.txt" 2>&1; then theory_failed=1; fi
     if [[ $(grep -c '^Closed under the global context$' "$out/coq-assumptions.txt") != 2 ]]; then theory_failed=1; fi
-    if ! coqchk -silent -Q . '' ScalarSource > "$out/coqchk.txt" 2>&1; then theory_failed=1; fi
+    printf '%s\n' 'Require U8Source.' 'Print Assumptions U8Source.range_refines.' > RangeAudit.v
+    if ! (coqc -q U8Source.v && coqc -q RangeAudit.v) > "$out/range-assumptions.txt" 2>&1; then theory_failed=1; fi
+    if [[ $(grep -c '^Closed under the global context$' "$out/range-assumptions.txt") != 1 ]]; then theory_failed=1; fi
+    if ! coqchk -silent -Q . '' ScalarSource U8Source RangeAudit > "$out/coqchk.txt" 2>&1; then theory_failed=1; fi
     if ! agda --safe --cubical --double-check --warning=error ScalarReflectionCubical.agda > "$out/cubical.txt" 2>&1; then theory_failed=1; fi
     [[ $theory_failed == 0 ]]
 ) > "$out/theory.txt" 2>&1

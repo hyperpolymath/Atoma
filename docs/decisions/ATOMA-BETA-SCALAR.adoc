@@ -18,10 +18,12 @@ Keep a closed module with one exported function, one named `u8` parameter and
 one return. Lower the returned Zig AST expression into a bounded typed tree.
 Admit the declared parameter, literals in the byte range, grouping, and
 wrapping addition with a byte-typed operand. Track source spans for diagnostics.
-Refuse imports, calls, extra declarations, other operators, and expressions
+The conditional extension also admits a single half-open range guard and
+matching contract syntax. Both branches use the arithmetic profile.
+Refuse imports, calls, extra declarations, nested branches and expressions
 that would require rules for untyped comptime arithmetic. The separate
-`@ensures` directive still describes the result as the input plus one byte
-literal modulo 256.
+`@ensures` directive describes an increment modulo 256, either for every
+input or only inside a specified interval.
 
 The evaluator traverses the body for all 256 inputs. SMT and Coq obligations
 compare the lowered body with the independently parsed contract. ECHIDNA

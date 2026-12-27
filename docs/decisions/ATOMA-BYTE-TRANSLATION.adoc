@@ -11,8 +11,41 @@ The new checker accepts a deliberately small subset of the experimental byte
 profile. It reads a closed module with one exported function, a named byte
 argument, C calling convention, one byte return expression, and an explicit
 `@ensures` clause. Its independent grammar handles ASCII source, decimal byte
-literals, variable references, grouping and wrapping addition. Unsupported
+literals, variable references, grouping, wrapping addition and one optional
+conditional at the root of the return expression. Unsupported
 syntax is refused before a correspondence theorem can be issued.
+
+[source,zig]
+----
+/// @ensures result == if 65 <= byte < 91 then byte +% 32 else byte
+export fn ascii_lower(byte: u8) callconv(.c) u8 {
+    return if (byte >= 65 and byte < 91) (byte +% 31) +% 1 else byte;
+}
+----
+
+Use decimal bounds with `0 <= lower < upper <= 255`. Both arms must depend
+on the parameter. Nested branches, captures and calls are excluded. The
+postcondition describes a wrapping increment inside the interval and identity
+outside it. The interpreter tests the two outside intervals independently
+of the body's guard. Moving a body endpoint and moving a contract endpoint
+are separate negative controls. The native control links a changed function
+under the original symbol and requires the first disagreement at byte 90.
+
+The guard law states that selecting the inside arm on `lo <= x && x < hi`
+agrees with selecting the outside arm on `x < lo || hi <= x`. The proof
+uses arbitrary natural endpoints, input and arm values. Compatible Agda is
+checked first, followed by a Lean re-proof, a Coq theorem over the actual
+`U8Source.evaluate` and `expected` definitions, and a Cubical path. The Coq
+theorem requires the increment and identity obligations on the two arms.
+The finite run checks the whole submitted function, including differing
+guards. Cross-kernel transport and compiler correctness remain open.
+
+`scripts/atoma-verify-byte.sh` creates a new directory and snapshots the
+source once. Its root manifest binds the replay, translation and native
+manifests and receipts. Each stage must agree on the source and compiled
+model. Only the final root `receipt.json` records a successful combined run.
+The digests identify artifacts within a trusted run. They do not authenticate
+an archive supplied by someone else.
 
 For all inputs from 0 to 255, the compiled artifact's body must agree with the
 raw-source evaluator and its specification must agree with the independently

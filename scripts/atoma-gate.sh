@@ -98,6 +98,23 @@ beta_bad=$("$Z3" -T:15 -smt2 "$beta/source-bad.smt2")
 printf 'advance-five %s\nsource-only mutant %s\n' "$beta_good" "$beta_bad" > "$beta/source-verdicts.txt"
 [[ $beta_good == unsat && $beta_bad == sat ]]
 
+# The branch and postcondition have independent lower and upper endpoints.
+range="$pilot/ascii-lower.zig"
+sed 's/byte < 91)/byte < 90)/' "$range" > "$beta/changed-body.zig"
+sed 's/65 <= byte/66 <= byte/' "$range" > "$beta/changed-contract.zig"
+for variant in ascii-lower changed-body changed-contract; do
+    src="$beta/$variant.zig"
+    if [[ $variant == ascii-lower ]]; then src=$range; fi
+    "$atoma" source-vc "$src" > "$beta/$variant.smt2"
+    verdict=$("$Z3" -T:15 -smt2 "$beta/$variant.smt2")
+    echo "$variant $verdict" >> "$beta/source-verdicts.txt"
+    if [[ $variant == ascii-lower ]]; then
+        [[ $verdict == unsat ]]
+    else
+        [[ $verdict == sat ]]
+    fi
+done
+
 native_flags=(-target native -O Debug)
 {
     printf 'target=native\nmode=Debug\n'

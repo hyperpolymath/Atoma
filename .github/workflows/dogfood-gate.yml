@@ -455,7 +455,15 @@ jobs:
             echo "::error::could not fetch canon.lock from $URL"
             exit 1
           fi
-          DEED_NAME="${REPO#*/}_chora.deed"
+          # GitHub repository names ignore case, tree paths do not. Require a
+          # single regular root deed at the same head used by the pin check.
+          DEED_NAME=$(gh api "repos/${REPO}/git/trees/${HEAD_SHA}" |
+            jq -er --arg expected "${REPO#*/}_chora.deed" '
+              if .truncated != false then error("incomplete root tree") else
+                [.tree[] | select(.type == "blob" and (.mode == "100644" or .mode == "100755")
+                  and ((.path | ascii_downcase) == ($expected | ascii_downcase))) | .path]
+                | if length == 1 then .[0] else error("expected exactly one root repository deed") end
+              end')
           DEED="$RUNNER_TEMP/repo.deed"
           if ! gh api -H "Accept: application/vnd.github.raw" \
               "repos/${REPO}/contents/${DEED_NAME}?ref=${HEAD_SHA}" > "$DEED"; then

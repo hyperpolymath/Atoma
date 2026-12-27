@@ -31,6 +31,28 @@ export fn nudge_byte(sample: u8) callconv(.c) u8 {
 }
 ZIG
 check_translation "$work/nudge.zig" nudge
+# Exercise the same end-to-end entry point available to a user with a new file.
+verify="$root/scripts/atoma-verify-byte.sh"
+bash "$verify" "$pilot/ascii-lower.zig" "$work/ascii-lower"
+(
+    cd "$work/ascii-lower"
+    sha256sum --quiet -c inputs.sha256
+    jq -e '.schema == "atoma.verify.u8/1" and .status == "INCOMPLETE" and
+        .export_symbol == "ascii_lower" and .inputs_checked == 256 and
+        .executable_replay == "matched"' receipt.json >/dev/null
+    # A second oracle uses the ASCII definition directly, including both ends.
+    od -An -v -tu1 native/trace.bin | awk '
+        { for (i=1; i<=NF; i++) {
+            if ($i != (n >= 65 && n <= 90 ? n + 32 : n + 0)) exit 1
+            n++
+        } }
+        END { if (n != 256) exit 1 }'
+)
+if bash "$verify" "$pilot/ascii-lower.zig" "$work/ascii-lower" > "$work/reused-output.log" 2>&1; then
+    echo 'FAIL overwrote existing evidence' >&2
+    exit 1
+fi
+grep -Fxq 'VERIFY-BYTE-REFUSED: evidence directory must be new' "$work/reused-output.log"
 cp "$work/nudge.zig" "$work/comment-change.zig"
 printf '%s\n' '// Equivalent source with different bytes.' >> "$work/comment-change.zig"
 check_translation "$work/comment-change.zig" comment-change
@@ -98,12 +120,12 @@ COQ
 
 wrong_model_control() {
     local source=$1 case_dir="$work/$2" verdict=$3
-    local correct="$work/advance-five/replay"
+    local correct="$work/${4:-advance-five}/replay"
     mkdir "$case_dir"
     "$ATOMA" source-coq "$source" > "$case_dir/actual-model.v"
     "$ATOMA" source-coq-audit "$source" > "$case_dir/actual-audit.v"
     # Preserve the true source marker while substituting the self-consistent
-    # advance-five model and its audit. A digest difference cannot kill it.
+    # original model and its audit. A digest difference cannot kill it.
     {
         head -n 1 "$case_dir/actual-model.v"
         tail -n +2 "$correct/AtomaProof.v"
@@ -126,11 +148,23 @@ export fn advance_five(value: u8) callconv(.c) u8 {
 }
 ZIG
 wrong_model_control "$work/wrong-contract.zig" wrong-contract 'Some (true, false)'
+# Keep the same self-consistent compiled model for both substitutions.
+# The independent interpreter must identify exactly which side changed.
+sed 's/byte < 91)/byte < 90)/' "$pilot/ascii-lower.zig" > "$work/changed-bound.zig"
+sed 's/65 <= byte/66 <= byte/' "$pilot/ascii-lower.zig" > "$work/changed-post.zig"
+wrong_model_control "$work/changed-bound.zig" range-body 'Some (false, true)' ascii-lower
+wrong_model_control "$work/changed-post.zig" range-contract 'Some (true, false)' ascii-lower
+if bash "$verify" "$work/changed-bound.zig" "$work/invalid-range" > "$work/range-refusal.log" 2>&1; then
+    echo 'FAIL accepted faulty upper bound' >&2
+    exit 1
+fi
+grep -Fxq 'SOURCE-COUNTEREXAMPLE input=90 actual=90 expected=122' "$work/range-refusal.log"
+[[ ! -e $work/invalid-range/receipt.json && ! -e $work/invalid-range/native ]]
 mkdir "$work/unsupported"
 expect_refusal "$work/unsupported" "$pilot/advance-five-unsupported.zig" \
     "$work/advance-five/replay/AtomaProof.vo" 'None'
 
-echo 'TRANSLATION GATE PASS: validated raw bytes, equivalent edit, and three independent refusals; INCOMPLETE'
+echo 'TRANSLATION GATE PASS: validated raw bytes, equivalent edit, and five independent refusals; INCOMPLETE'
 
 native="$root/scripts/atoma-native-byte.sh"
 source "$native"
@@ -197,6 +231,14 @@ semantic_refusal='trace or export does not agree with the validated model and so
 expect_native_refusal "$bad_object" "$semantic_refusal"
 check_native_counterexample "$bad_object" 0 4 5
 
+range_object="$work/range-wrong-object"
+native_prepare "$work/ascii-lower/translation" "$range_object"
+cp -- "$work/changed-bound.zig" "$range_object/mutant.zig"
+native_build "$range_object" mutant.zig
+native_observe "$range_object"
+expect_native_refusal "$range_object" "$semantic_refusal"
+check_native_counterexample "$range_object" 90 90 122
+
 # Test the imported capture independently of the executable. Leave every
 # earlier row unchanged so the last row is necessary for the proof.
 bad_trace="$work/native-changed-trace"
@@ -256,4 +298,4 @@ grep -Fxq 'NATIVE-BYTE-REFUSED: export _start is reserved for the native observe
 [[ ! -e $reserved/receipt.json && ! -e $reserved/observer.o ]]
 echo 'NATIVE-BYTE-FALSIFIER-KILLED observer entry collision after successful source translation'
 
-echo 'NATIVE BYTE GATE PASS: both exports replayed and seven controls refused; INCOMPLETE'
+echo 'NATIVE BYTE GATE PASS: three exports replayed and eight native controls refused; INCOMPLETE'
