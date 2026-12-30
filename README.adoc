@@ -33,6 +33,22 @@ checks the compiled libraries with coqchk and audits theorem assumptions.
 Evidence is written to `build/atoma-evidence/`. The hosted workflow publishes
 the same evidence. Its aggregate gate requires both pilots.
 
+== Install the command-line tool
+
+Releases carry a static x86-64 Linux binary. Check it before use:
+
+[source,bash]
+----
+sha256sum -c SHA256SUMS
+gh attestation verify atoma-*-x86_64-linux.tar.gz --repo hyperpolymath/Atoma
+----
+
+To build it from this repository instead, install Zig 0.15.2 and run
+`just install`, which writes `~/.local/bin/atoma`.
+
+The binary alone runs `atoma source-check`, which evaluates every byte input
+of an admitted function against its contract. It does not replay proofs.
+
 == Try a conditional byte function
 
 The experimental `0.2.0-beta.1` candidate checks a closed Zig export against

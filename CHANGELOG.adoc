@@ -6,7 +6,7 @@ The format is based on https://keepachangelog.com/en/1.1.0/[Keep a
 Changelog], and this project adheres to
 https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
-=== 0.2.0-beta.1 (unreleased)
+=== 0.2.0-beta.1 (2026-12-30)
 
 * Added a single command to check a closed byte function from a fresh source
   snapshot through independent Coq interpretation and native replay.
@@ -15,6 +15,10 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 * The Proven decoder has bounded native evidence for 14,849 words. The Proven
   and UAA pilots retain their Idris2 contracts and pure Zig boundaries.
   Compiler refinement, full ownership proofs and v1 release checks remain open.
+* First published archive: a static x86-64 Linux `atoma` binary with a checksum
+  and a build-provenance attestation. The binary runs `atoma source-check` on
+  its own. The full replay (`just verify-byte`) needs the source tree, Coq 8.18
+  and the pinned ECHIDNA. Every receipt still reads INCOMPLETE.
 
 === Atoma — Phase 0 (unreleased, 2026-10-22)
 

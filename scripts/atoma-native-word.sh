@@ -249,7 +249,7 @@ check() (
     revision=$(cat proven.pin)
     [[ $revision =~ ^[0-9a-f]{40}$ ]] || fail 'expected a full Proven commit pin'
     for source in "${sources[@]}"; do
-        curl --proto '=https' --proto-redir '=https' -fL --retry 2 --connect-timeout 20 --max-time 120 \
+        curl --proto '=https' --proto-redir '=https' -fL --retry 5 --connect-timeout 20 --max-time 120 \
             "https://raw.githubusercontent.com/hyperpolymath/proven/$revision/ffi/zig/src/refc/$source" -o "$source"
     done
     check_sources

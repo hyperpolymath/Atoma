@@ -18,6 +18,7 @@
 //   atoma vc      <outdir>                    emit the 14 SMT-LIB queries + manifest
 //   atoma ops                         list mutation operators
 //   atoma selftest                    run the built-in vectors
+//   atoma version                     print the release version
 //
 // Exit codes: 0 success/agree, 1 disagreement or verification failure,
 //             2 usage error, 3 I/O or parse error.
@@ -28,6 +29,9 @@ const frontend = @import("frontend.zig");
 const vc = @import("vc.zig");
 const source = @import("source.zig");
 const scalar = @import("scalar.zig");
+
+/// scripts/atoma-release.sh refuses a release unless every other record agrees.
+pub const version = "0.2.0-beta.1";
 
 const gpa = std.heap.page_allocator;
 
@@ -72,7 +76,7 @@ fn sourceReport(comptime fmt: []const u8, args: anytype) void {
 }
 
 fn usage() noreturn {
-    sayLine("usage: atoma <canon|hash|vc-hash|dk-hash|src-hash|extract|check|vc|source-vc|source-coq|source-coq-audit|source-check|scalar-coq|scalar-coq-audit|equiv|mutate|ops|selftest> [args]");
+    sayLine("usage: atoma <canon|hash|vc-hash|dk-hash|src-hash|extract|check|vc|source-vc|source-coq|source-coq-audit|source-check|scalar-coq|scalar-coq-audit|equiv|mutate|ops|selftest|version> [args]");
     std.process.exit(2);
 }
 
@@ -321,6 +325,8 @@ pub fn main() !void {
         print("{d} VCs -> {s}\n", .{ vc.vcs.len, args[2] });
     } else if (std.mem.eql(u8, cmd, "ops")) {
         for (canon.Mutation.all()) |m| print("{s}\n", .{m.name()});
+    } else if (std.mem.eql(u8, cmd, "version")) {
+        print("atoma {s}\n", .{version});
     } else if (std.mem.eql(u8, cmd, "selftest")) {
         // Two syntactically different faces of the same contract must collide;
         // a one-token difference must not.

@@ -19,7 +19,7 @@ for library in "${libraries[@]}"; do
   cmp "$root/verification/atoma/consumer/coq/$library.v" "$work/$library.v"
 done
 for source in core main_refc header_refc; do
-  curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fsSL --retry 1 \
+  curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fsSL --retry 5 \
     "https://raw.githubusercontent.com/hyperpolymath/proven/$revision/ffi/zig/src/$source.zig" -o "$work/$source.zig"
 done
 sha256sum -c "$out/inputs.sha256" > "$out/snapshot-recheck.txt"

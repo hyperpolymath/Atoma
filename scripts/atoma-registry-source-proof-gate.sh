@@ -10,7 +10,7 @@ trap 'status=$?; if ((status)); then tail -n 60 "$out"/*.txt >&2; fi; rm -rf "$w
 revision=$(cat "$root/tests/consumer-word/uaa.pin")
 [[ $revision =~ ^[0-9a-f]{40}$ ]]
 printf '%s\n' "$revision" > "$out/uaa.pin"
-curl --proto '=https' --proto-redir '=https' -fL --retry 2 --connect-timeout 20 --max-time 120 \
+curl --proto '=https' --proto-redir '=https' -fL --retry 5 --connect-timeout 20 --max-time 120 \
   "https://raw.githubusercontent.com/hyperpolymath/unified-api-adapter/$revision/src/interface/ffi/src/registry_state.zig" -o "$out/source.zig"
 cp "$root/verification/atoma/consumer/coq/"{ScalarSource,RegistrySource}.v "$work/"
 cd "$work"
