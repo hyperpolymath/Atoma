@@ -6,19 +6,6 @@ The format is based on https://keepachangelog.com/en/1.1.0/[Keep a
 Changelog], and this project adheres to
 https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
-=== 0.3.0-beta.1 (unreleased)
-
-* A closed byte export may import one sibling file and call its one public
-  function once with its own parameter. The frontend, solver and Coq
-  obligations use the helper's own body. A separate Coq interpreter reads the
-  bytes of both files and matches the import to the supplied file name.
-* Evidence binds the helper at every stage under new `.import/1` receipt
-  schemas. Editing only the helper, even in a comment, or omitting, renaming or
-  substituting it invalidates the old evidence.
-* Other imports, paths, symbolic links, recursion, further calls and further
-  declarations are refused at their source location. Single-file modules and
-  their receipts are unchanged. Compiler refinement remains unproved.
-
 === 0.2.0-beta.1 (2026-12-30)
 
 * Added a single command to check a closed byte function from a fresh source
