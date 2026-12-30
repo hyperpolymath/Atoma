@@ -97,14 +97,9 @@ import? "build/just/assess.just"
 # body of your own when the project needs a different build.
 build: provision::build
 
-# Build in release mode with optimizations
+# Build the atoma tool in release mode, with safety checks kept (Zig 0.15.2)
 build-release *args:
-    # TODO: Replace with your release build command
-    # Examples:
-    #   cargo build --release {{args}}
-    #   MIX_ENV=prod mix compile {{args}}
-    #   zig build -Doptimize=ReleaseFast {{args}}
-    @echo "FAIL: 'just build-release' is not wired yet — nothing was built. Edit the 'build-release' recipe." >&2; exit 1
+    cd tools/atoma && zig build -Doptimize=ReleaseSafe {{args}}
 
 # Build and watch for changes (requires entr or similar)
 build-watch:
@@ -288,10 +283,9 @@ run: provision::run
 # Run with verbose output
 run-verbose: run
 
-# Install to user path
+# Install the atoma tool to ~/.local/bin
 install: build-release
-    @echo "Installing {{project}}..."
-    # TODO: Replace with your install command
+    install -Dm755 tools/atoma/zig-out/bin/atoma "$HOME/.local/bin/atoma"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # DEPENDENCIES
@@ -562,19 +556,11 @@ changelog-preview:
     @command -v git-cliff >/dev/null || { echo "git-cliff not found — install: cargo install git-cliff"; exit 1; }
     git cliff --config .machine_readable/configs/git-cliff/cliff.toml --unreleased --strip header
 
-# Tag a new release (usage: just release-tag 1.2.3)
+# Tag the current commit for release (usage: just release-tag 1.2.3)
 release-tag version:
-    #!/usr/bin/env bash
-    TAG="v{{version}}"
-    if git rev-parse "$TAG" >/dev/null 2>&1; then
-        echo "Tag $TAG already exists"
-        exit 1
-    fi
-    just changelog
-    git add CHANGELOG.md
-    git commit -m "chore(release): prepare $TAG"
-    git tag -a "$TAG" -m "Release $TAG"
-    echo "Created tag $TAG — push with: git push origin main --tags"
+    bash scripts/atoma-release.sh check "v{{version}}"
+    git tag -a "v{{version}}" -m "Release v{{version}}"
+    @echo "Created v{{version}}. Publish it with: git push origin v{{version}}"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # UTILITIES

@@ -13,7 +13,7 @@ for url in \
   "https://zigmirror.hryx.net/zig/$archive" \
   "https://zig.linus.dev/zig/$archive" \
   "https://ziglang.org/download/0.15.2/$archive"; do
-    if curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fL "$url" -o "$archive"; then
+    if curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fL --retry 2 "$url" -o "$archive"; then
         echo "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  $archive" | sha256sum -c -
         downloaded=true
         break

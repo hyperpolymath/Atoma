@@ -10,7 +10,7 @@ cp "$root/verification/atoma/consumer/coq/"{ScalarSource,RegistrySource,WrapperS
 fetch() {
   local repo=$1 revision=$2 path=$3 target=$4
   [[ $revision =~ ^[0-9a-f]{40}$ ]]
-  curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fsSL --retry 1 \
+  curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fsSL --retry 5 \
     "https://raw.githubusercontent.com/hyperpolymath/$repo/$revision/$path" -o "$target"
 }
 proven=$(cat "$root/tests/consumer-word/ownership-proven.pin")

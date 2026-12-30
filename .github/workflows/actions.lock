@@ -81,6 +81,7 @@ workflows:
     '.github/workflows/release.yml':
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@v7.0.2'
         - 'softprops/action-gh-release@v3.1.0'
     '.github/workflows/rsr-compliance-canary.yml':

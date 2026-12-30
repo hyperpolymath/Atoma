@@ -11,7 +11,7 @@ revision=$(cat "$root/tests/consumer-word/proven.pin")
 [[ $revision =~ ^[0-9a-f]{40}$ ]]
 printf '%s\n' "$revision" > "$out/proven.pin"
 for file in bits8_decode_word.zig bits8_word.zig; do
-    curl --proto '=https' --proto-redir '=https' -fL --retry 2 --connect-timeout 20 --max-time 120 \
+    curl --proto '=https' --proto-redir '=https' -fL --retry 5 --connect-timeout 20 --max-time 120 \
       "https://raw.githubusercontent.com/hyperpolymath/proven/$revision/ffi/zig/src/refc/$file" -o "$out/$file"
 done
 cp "$root/verification/atoma/consumer/coq/"{ScalarSource,CanonicalWord,WordSource}.v "$work/"

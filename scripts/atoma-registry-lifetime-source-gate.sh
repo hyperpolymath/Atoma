@@ -20,7 +20,7 @@ revision=$(cat "$root/tests/consumer-heap/uaa.pin")
 [[ $revision =~ ^[0-9a-f]{40}$ ]]
 printf '%s\n' "$revision" > "$out/revision.txt"
 for source in registry registry_state protocol_tag; do
-  curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fsSL --retry 1 \
+  curl --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 -fsSL --retry 5 \
     "https://raw.githubusercontent.com/hyperpolymath/unified-api-adapter/$revision/src/interface/ffi/src/$source.zig" -o "$work/$source.zig"
 done
 (cd "$root"; sha256sum -c "$out/source-inputs.sha256") > "$out/snapshot-recheck.txt"
