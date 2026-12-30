@@ -25,7 +25,7 @@ once and then belongs to this repository: keep it true as the code changes.
 
 == Release
 
-A release is a signed tag `v<semver>` on `main`; pushing it runs `.github/workflows/release.yml`, which builds the release notes, publishes the GitHub release (`softprops/action-gh-release`) and attests build provenance. Bump `version` in the Justfile and `CITATION.cff` first, in the same PR. This repository is a GitHub *template*: a release changes what every new repository is born with, so re-run `./launcher.sh --doctor` and `bash build/just/provision-check.sh .` on a fresh clone before tagging.
+A release is a signed tag `v<semver>` on `main`; pushing it runs `.github/workflows/release.yml`, which builds the release notes, publishes the GitHub release with the `gh` CLI and attests build provenance. Bump `version` in the Justfile and `CITATION.cff` first, in the same PR. This repository is a GitHub *template*: a release changes what every new repository is born with, so re-run `./launcher.sh --doctor` and `bash build/just/provision-check.sh .` on a fresh clone before tagging.
 
 == CI and branch rules
 
