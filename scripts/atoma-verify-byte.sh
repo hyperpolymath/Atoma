@@ -13,11 +13,26 @@ source_path=$(realpath -- "$1")
 mkdir -- "$2" || fail 'evidence directory must be new'
 out=$(realpath -- "$2")
 cp -- "$source_path" "$out/source.zig"
-"$ATOMA" source-check "$out/source.zig" | tee "$out/source-check.txt"
+# Resolve an import beside the caller's own file, then repeat the check on the
+# snapshot. Its report carries the digest of both files, so it must not differ.
+"$ATOMA" source-check "$1" | tee "$out/source-check.txt"
+helper_file=$(sed -n 's/^SOURCE-PILOT-CHECKED .* helper:\([A-Za-z_]*\.zig\)$/\1/p' "$out/source-check.txt")
+helper=() replay_helper=() translation_helper=()
+if [[ -n $helper_file ]]; then
+    helper_path=$(realpath -- "$(dirname -- "$1")/$helper_file")
+    [[ $(wc -c < "$helper_path") -le 2048 ]] || fail 'expected 1..2048 helper bytes'
+    [[ ! -e $out/$helper_file ]] || fail 'the helper name is reserved for the evidence snapshot'
+    cp -- "$helper_path" "$out/$helper_file"
+    helper=("$helper_file")
+    replay_helper=("$out/$helper_file")
+    translation_helper=("$out/replay/$helper_file")
+fi
+"$ATOMA" source-check "$out/source.zig" | cmp -s - "$out/source-check.txt" || fail 'source changed before the snapshot'
 "$ATOMA" source-coq "$out/source.zig" > "$out/generated.v"
-bash "$root/scripts/atoma-replay.sh" "$out/source.zig" "$out/generated.v" "$out/replay"
+bash "$root/scripts/atoma-replay.sh" "$out/source.zig" "$out/generated.v" "$out/replay" \
+    "${replay_helper[@]}"
 bash "$root/scripts/atoma-translation-validate.sh" "$out/replay/source.zig" \
-    "$out/replay/AtomaProof.vo" "$out/translation"
+    "$out/replay/AtomaProof.vo" "$out/translation" "${translation_helper[@]}"
 bash "$root/scripts/atoma-native-byte.sh" check "$out/translation" "$out/native"
 bash "$root/scripts/atoma-native-byte.sh" replay "$out/native" | tee "$out/native-replay.log"
 (
@@ -25,14 +40,16 @@ bash "$root/scripts/atoma-native-byte.sh" replay "$out/native" | tee "$out/nativ
     for stage in replay translation native; do
         (cd "$stage" && sha256sum --quiet -c inputs.sha256)
         cmp -s -- source.zig "$stage/source.zig" || fail "source changed at $stage"
+        [[ -z $helper_file ]] || cmp -s -- "$helper_file" "$stage/$helper_file" || fail "helper changed at $stage"
         cmp -s -- replay/AtomaProof.vo "$stage/AtomaProof.vo" || fail "model changed at $stage"
     done
     cmp -s -- "$source_path" source.zig || fail 'original source changed'
-    sha256sum source.zig generated.v source-check.txt native-replay.log \
+    [[ -z $helper_file ]] || cmp -s -- "$helper_path" "$helper_file" || fail 'original helper changed'
+    sha256sum source.zig "${helper[@]}" generated.v source-check.txt native-replay.log \
         {replay,translation}/tools.sha256 {replay,translation,native}/{receipt.json,inputs.sha256} > inputs.sha256
     jq -cnS --slurpfile result native/receipt.json \
         --arg digest "$(sha256sum inputs.sha256 | cut -d ' ' -f 1)" \
-        '$result[0] + {schema:"atoma.verify.u8/1", manifest_sha256:$digest,
+        '$result[0] + {schema:($result[0].schema | sub("native"; "verify")), manifest_sha256:$digest,
           scope:"source interpretation, model replay and all 256 observed native outputs",
           echidna:"verified", translation:"checked", executable_replay:"matched"}' > receipt.json.tmp
     mv -- receipt.json.tmp receipt.json

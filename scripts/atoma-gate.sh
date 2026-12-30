@@ -115,6 +115,79 @@ for variant in ascii-lower changed-body changed-contract; do
     fi
 done
 
+# One caller and one imported sibling file. The helper's own body decides the
+# verdict: the mutant changes nothing else.
+import="$pilot/import"
+cmp "$import/ascii-lower.zig" "$import/mutant/ascii-lower.zig"
+sed 's/byte < 91/byte < 90/' "$import/ascii_helper.zig" | cmp - "$import/mutant/ascii_helper.zig"
+"$atoma" source-check "$import/ascii-lower.zig" > "$beta/import-good.txt"
+grep -Eq '^SOURCE-PILOT-CHECKED inputs=256 source-blake3:[0-9a-f]{64} helper:ascii_helper[.]zig$' "$beta/import-good.txt"
+status=0
+"$atoma" source-check "$import/mutant/ascii-lower.zig" > "$beta/import-counterexample.txt" || status=$?
+[[ $status == 1 ]]
+grep -qx 'SOURCE-COUNTEREXAMPLE input=90 actual=90 expected=122' "$beta/import-counterexample.txt"
+"$atoma" source-vc "$import/ascii-lower.zig" > "$beta/import-good.smt2"
+"$atoma" source-vc "$import/mutant/ascii-lower.zig" > "$beta/import-bad.smt2"
+import_good=$("$Z3" -T:15 -smt2 "$beta/import-good.smt2")
+import_bad=$("$Z3" -T:15 -smt2 "$beta/import-bad.smt2")
+printf 'imported helper %s\nhelper-only mutant %s\n' "$import_good" "$import_bad" >> "$beta/source-verdicts.txt"
+[[ $import_good == unsat && $import_bad == sat ]]
+
+# Each variant changes the caller or the helper, and must be refused at the
+# changed token for its own reason. An unreadable helper is exit status 3.
+imports="$beta/import"
+rm -rf -- "$imports"
+mkdir "$imports"
+import_variant() {
+    mkdir "$imports/$1"
+    sed "$2" "$import/ascii-lower.zig" > "$imports/$1/ascii-lower.zig"
+    sed "${3:-}" "$import/ascii_helper.zig" > "$imports/$1/ascii_helper.zig"
+}
+refuse_import() {
+    local src=$1 want=$2 expected=$3 log status=0
+    log="$imports/$(basename "$(dirname "$src")").txt"
+    "$atoma" source-check "$src" > "$log" || status=$?
+    if [[ $status != "$want" ]] || ! grep -Eq "^SOURCE-REFUSED .*$expected" "$log"; then
+        echo "FAIL $src: status $status, expected $want and: $expected" >&2; cat "$log" >&2; exit 1
+    fi
+}
+refuse_variant() {
+    import_variant "$1" "$3" "${4:-}"
+    refuse_import "$imports/$1/ascii-lower.zig" 1 "$2"
+}
+sed 's/"ascii_helper/"..\/ascii_helper/' "$import/ascii-lower.zig" | cmp - "$import/unsupported/ascii-lower.zig"
+refuse_import "$import/unsupported/ascii-lower.zig" 1 'at 3:24 .*: an import must name a sibling file, without a path'
+refuse_variant absolute 'at 3:24 .*: an import must name a sibling file, without a path' "s|\"ascii|\"$PWD/$import/ascii|"
+refuse_variant subdirectory 'at 3:24 .*: an import must name a sibling file, without a path' 's|"ascii|"mutant/ascii|'
+refuse_variant package 'at 3:24 .*: package imports are outside the profile' 's/"ascii_helper.zig"/"std"/'
+refuse_variant second-import 'at 4:1 .*: expected exactly one import' '3a const other = @import("ascii_helper.zig");'
+refuse_variant unused 'at 3:7 .*: the imported function is never called' 's/helper.one_below_lower(byte)/byte/'
+refuse_variant no-argument 'at 6:34 .*: the imported function takes exactly one argument' 's/lower(byte)/lower()/'
+refuse_variant two-arguments 'at 6:34 .*: the imported function takes exactly one argument' 's/lower(byte)/lower(byte, byte)/'
+refuse_variant other-argument 'at 6:35 .*: the argument must be the declared u8 parameter' 's/lower(byte)/lower(7)/'
+refuse_variant second-call 'at 6:44 .*: expected exactly one call' 's/+% 1;/+% helper.one_below_lower(byte);/'
+refuse_variant undeclared 'at 6:19 .*: the imported file does not declare this function' 's/one_below_lower/another/'
+refuse_variant recursion 'at 6:12 .*: only the imported function may be called; recursion' 's/helper.one_below_lower/ascii_lower/'
+refuse_variant extra-declaration 'at 8:1 .*: expected exactly one top-level declaration' '7a const other = 1;'
+refuse_variant helper-import 'ascii_helper.zig: .* at 3:1 .*: a helper may not import a file' '' '2a const next = @import("ascii-lower.zig");'
+refuse_variant helper-private 'ascii_helper.zig: .* at 4:1 .*: the imported function must be declared pub' '' 's/^pub //'
+refuse_variant helper-declaration 'ascii_helper.zig: .* at 7:1 .*: expected exactly one top-level declaration' '' '6a pub fn other(byte: u8) u8 { return byte; }'
+refuse_variant helper-recursion 'ascii_helper.zig: .* at 5:73 .*: unsupported return expression' '' 's/else byte/else one_below_lower(byte)/'
+refuse_variant helper-contract 'ascii_helper.zig: .* at 4:1 .*: expected a helper of the form' '' '3a /// @ensures result == byte +% 31'
+refuse_variant helper-tokens 'ascii_helper.zig: .*: source exceeds 256 tokens' '' "6a $(printf ';%.0s' {1..256})"
+import_variant missing ''
+rm "$imports/missing/ascii_helper.zig"
+refuse_import "$imports/missing/ascii-lower.zig" 3 'FileNotFound at 3:25 .*: the imported helper could not be read'
+import_variant linked-helper ''
+mv "$imports/linked-helper/ascii_helper.zig" "$imports/linked-helper/real.zig"
+ln -s real.zig "$imports/linked-helper/ascii_helper.zig"
+refuse_import "$imports/linked-helper/ascii-lower.zig" 1 'at 3:25 .*: a module and its helper may not be symbolic links'
+import_variant linked-source ''
+mv "$imports/linked-source/ascii-lower.zig" "$imports/linked-source/real.zig"
+ln -s real.zig "$imports/linked-source/ascii-lower.zig"
+refuse_import "$imports/linked-source/ascii-lower.zig" 1 'at 3:25 .*: a module and its helper may not be symbolic links'
+echo 'IMPORT PASS: one admitted pair, one helper-only counterexample and 22 refusals'
+
 native_flags=(-target native -O Debug)
 {
     printf 'target=native\nmode=Debug\n'

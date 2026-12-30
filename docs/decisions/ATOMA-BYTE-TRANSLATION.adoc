@@ -24,7 +24,8 @@ export fn ascii_lower(byte: u8) callconv(.c) u8 {
 ----
 
 Use decimal bounds with `0 <= lower < upper <= 255`. Both arms must depend
-on the parameter. Nested branches, captures and calls are excluded. The
+on the parameter. Nested branches and captures are excluded, and so are calls
+other than the <<imported-helper,one imported helper call>>. The
 postcondition describes a wrapping increment inside the interval and identity
 outside it. The interpreter tests the two outside intervals independently
 of the body's guard. Moving a body endpoint and moving a contract endpoint
@@ -66,6 +67,87 @@ letters and underscores within the profile, byte literals are decimal with
 no leading zero, and the expression parser bounds grouping and addition
 chains. A renamed function and a comment-only edit qualify independently.
 The comment edit requires a new receipt because its byte identity changed.
+
+[#imported-helper]
+== One imported helper
+
+A module may import exactly one sibling file and call its one function exactly
+once. Both files are read, interpreted, compiled and bound as one module.
+
+[source,zig]
+----
+const helper = @import("ascii_helper.zig");
+/// @ensures result == if 65 <= byte < 91 then byte +% 32 else byte
+export fn ascii_lower(byte: u8) callconv(.c) u8 {
+    return helper.one_below_lower(byte) +% 1;
+}
+----
+
+[source,zig]
+----
+pub fn one_below_lower(byte: u8) u8 {
+    return if (byte >= 65 and byte < 91) byte +% 31 else byte +% 255;
+}
+----
+
+The admitted grammar adds two forms to the single-file profile:
+
+* The importing file starts with `const <alias> = @import("<stem>.zig");`,
+  where the stem has only letters and underscores. The rest is the existing
+  export, whose return expression contains `<alias>.<function>(<parameter>)`
+  exactly once. The call can stand wherever the parameter can stand in an
+  expression, including one arm of the root conditional, but not in a guard.
+* The helper file holds only
+  `pub fn <function>(<parameter>: u8) u8 { return <expression>; }`. Its
+  expression is in the existing profile, makes no call and uses its parameter.
+  It has no documentation comment. The caller alone states a contract.
+
+The size limits apply to each file: 2,048 bytes, 256 tokens, 63 expression
+nodes and depth 16. A helper's name and body cannot supply a contract, and a
+contract cannot supply the body.
+
+The following are refused with a location in the file at fault: a missing or
+unreadable helper, a path (absolute, parent or subdirectory), an escape in the
+name, a package import such as `std`, a second import, an import that is never
+called, a symbolic link in place of either file, more or fewer arguments than
+one, an argument other than the caller's parameter, a second call, a function
+that the helper does not declare or does not make public, recursion, a helper
+that imports, and any further declaration in either file. The byte limit is
+enforced by the scripts, as before.
+
+The Zig frontend finds the helper beside the importing file and lowers its body
+from its own syntax tree. The call remains a node of the lowered expression.
+SMT and Coq emission define `helper` separately and apply it, and the replay
+audit restates that definition from source. The `U8Import` library
+independently reads the bytes of both files and the name under which the helper
+was supplied. It parses the import itself, and gives no interpretation unless
+the imported name equals the supplied file's name. Its helper body and
+postcondition use the `U8Source` definitions, which are unchanged, and the
+single-file checker still refuses every import.
+
+Evidence for a module with a helper uses separate receipt schemas ending in
+`.import/1`. They name the helper and record its digest, so a reader of the
+single-file schema cannot overlook it. The `source-blake3` identity covers the
+helper's name and bytes. Each stage copies the helper under its own name, hashes
+it and compares it again before issuing a receipt. The native stage compiles the
+two-file module and records which helper file the compiler was given.
+
+`scripts/atoma-verify-byte.sh` finds the helper by itself. The separate replay
+and translation scripts take it as a fourth argument. The names of files that
+the evidence directory already holds, such as `source.zig`, are not usable as
+a helper name.
+
+The gates change only the helper and require input 90, actual 90, expected 122
+from the frontend, and the same disagreement between the compiled module and
+the proved model. They also add one comment to the helper and require old
+evidence to fail at replay, translation, native build, native replay and the
+combined manifest, and during a run in progress. An omitted, renamed or
+unrelated helper and a library proved for another helper are refused.
+
+This is one call at one byte type. It does not establish modular reasoning: the
+helper has no contract of its own and its body is evaluated at every input.
+Transitive imports, several calls, computed arguments, other types and compiler
+refinement remain open. Receipts remain `INCOMPLETE`.
 
 == Native byte evidence
 
@@ -113,4 +195,4 @@ inputs and must come from a trusted source before replay executes the binary.
 The `INCOMPLETE` receipt covers one artifact and one execution profile. The
 observation depends on the Zig toolchain, linker, collector, host and raw-byte
 capture. Coq checks the captured data. General compiler and ABI refinement,
-other targets and modes, imports, memory, effects and wider types remain open.
+other targets and modes, imports beyond the one helper, memory, effects and wider types remain open.

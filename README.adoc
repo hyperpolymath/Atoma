@@ -62,6 +62,10 @@ just verify-byte examples/atoma/source-u8/ascii-lower.zig ./lower-evidence
 cat ./lower-evidence/receipt.json
 ----
 
+The function may also call one function from one sibling file, as in
+`examples/atoma/source-u8/import/ascii-lower.zig`. See
+link:docs/decisions/ATOMA-BYTE-TRANSLATION.adoc#imported-helper[the admitted form and its limits].
+
 The equivalent entry point is `bash scripts/atoma-verify-byte.sh SOURCE NEW_DIR`.
 Use a fresh directory on every run. Only run trusted sources and evidence.
 The command compiles and executes a native observer. The example maps ASCII

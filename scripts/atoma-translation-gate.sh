@@ -81,25 +81,31 @@ SH
 chmod +x "$work/paired-emitter"
 
 expect_refusal() {
-    local case_dir=$1 source=$2 model=$3 verdict=$4
-    local translation="$case_dir/translation"
-    if bash "$validate" "$source" "$model" "$translation" > "$case_dir/refusal.log" 2>&1; then
+    local case_dir=$1 source=$2 model=$3 verdict=$4 helper=("${@:5}")
+    local translation="$case_dir/translation" checkers=(U8Source) data=(SourceBytes)
+    local capsule=U8Translation inputs='SourceBytes.bytes'
+    if [[ ${#helper[@]} != 0 ]]; then
+        checkers+=(U8Import) data+=(HelperBytes) capsule=U8ImportTranslation
+        inputs='SourceBytes.bytes HelperBytes.file HelperBytes.bytes'
+    fi
+    if bash "$validate" "$source" "$model" "$translation" "${helper[@]}" > "$case_dir/refusal.log" 2>&1; then
         echo "FAIL translation accepted $case_dir" >&2
         exit 1
     fi
     grep -qFx 'TRANSLATION-REFUSED: source and compiled model did not validate' "$case_dir/refusal.log" \
         || { cat "$case_dir/refusal.log" >&2; return 1; }
-    [[ ! -e $translation/receipt.json && ! -e $translation/U8Translation.vo ]]
+    [[ ! -e $translation/receipt.json && ! -e $translation/$capsule.vo ]]
     (
         cd "$translation"
         cmp -- "$source" source.zig
+        [[ ${#helper[@]} == 0 ]] || cmp -- "${helper[0]}" "$(basename "${helper[0]}")"
         cmp -- "$model" AtomaProof.vo
         sha256sum -c submitted.sha256
         sha256sum -c dependencies.sha256
         cat > Refusal.v <<COQ
-Require AtomaProof SourceBytes U8Source.
+Require AtomaProof ${data[*]} ${checkers[*]}.
 Theorem refusal_reason :
-  U8Source.check SourceBytes.bytes AtomaProof.body AtomaProof.specification = $verdict.
+  ${checkers[-1]}.check $inputs AtomaProof.body AtomaProof.specification = $verdict.
 Proof. vm_compute. reflexivity. Qed.
 Print Assumptions refusal_reason.
 Print Assumptions AtomaProof.atoma_u8.
@@ -108,7 +114,7 @@ COQ
             || { cat refusal-assumptions.stderr >&2; exit 1; }
         [[ $(grep -c '^Closed under the global context$' refusal-assumptions.txt) == 2 ]]
         ! grep -q '^Axioms:' refusal-assumptions.txt
-        timeout -k 5 120 "$COQCHK" -silent -Q . '' ScalarSource U8Source SourceBytes AtomaProof Refusal \
+        timeout -k 5 120 "$COQCHK" -silent -Q . '' ScalarSource "${checkers[@]}" "${data[@]}" AtomaProof Refusal \
             > refusal-coqchk.txt 2>&1 || { cat refusal-coqchk.txt >&2; exit 1; }
         sha256sum -c submitted.sha256
         sha256sum -c dependencies.sha256
@@ -119,8 +125,9 @@ COQ
 }
 
 wrong_model_control() {
-    local source=$1 case_dir="$work/$2" verdict=$3
+    local source=$1 case_dir="$work/$2" verdict=$3 helper=("${@:5}") replayed=()
     local correct="$work/${4:-advance-five}/replay"
+    [[ ${#helper[@]} == 0 ]] || replayed=("$case_dir/replay/$(basename "${helper[0]}")")
     mkdir "$case_dir"
     "$ATOMA" source-coq "$source" > "$case_dir/actual-model.v"
     "$ATOMA" source-coq-audit "$source" > "$case_dir/actual-audit.v"
@@ -135,8 +142,8 @@ wrong_model_control() {
         tail -n +2 "$correct/Audit.v"
     } > "$case_dir/wrong-audit.v"
     CONTROL_MODEL="$case_dir/wrong-model.v" CONTROL_AUDIT="$case_dir/wrong-audit.v" \
-        ATOMA="$work/paired-emitter" bash "$replay" "$source" "$case_dir/wrong-model.v" "$case_dir/replay"
-    expect_refusal "$case_dir" "$case_dir/replay/source.zig" "$case_dir/replay/AtomaProof.vo" "$verdict"
+        ATOMA="$work/paired-emitter" bash "$replay" "$source" "$case_dir/wrong-model.v" "$case_dir/replay" "${helper[@]}"
+    expect_refusal "$case_dir" "$case_dir/replay/source.zig" "$case_dir/replay/AtomaProof.vo" "$verdict" "${replayed[@]}"
     (cd "$case_dir/replay" && sha256sum -c inputs.sha256)
 }
 
@@ -189,13 +196,18 @@ expect_native_refusal() {
 }
 
 check_native_counterexample() (
-    local out=$1 input=$2 actual=$3 expected=$4
+    local out=$1 input=$2 actual=$3 expected=$4 libraries=(ScalarSource U8Source SourceBytes AtomaProof U8Translation)
+    local named='U8Source.parse_named SourceBytes.bytes'
     cd "$out"
+    if [[ -e HelperBytes.v ]]; then
+        libraries=(ScalarSource U8Source U8Import SourceBytes HelperBytes AtomaProof U8ImportTranslation)
+        named='U8Import.parse_named SourceBytes.bytes HelperBytes.file HelperBytes.bytes'
+    fi
     cat > NativeRefusal.v <<COQ
 From Coq Require Import List.
-Require AtomaProof NativeTrace SourceBytes U8Source U8Translation.
+Require NativeTrace ${libraries[*]}.
 Theorem native_counterexample :
-  option_map fst (U8Source.parse_named SourceBytes.bytes) = Some NativeTrace.symbol /\\
+  option_map fst ($named) = Some NativeTrace.symbol /\\
   nth_error NativeTrace.bytes $input = Some $actual /\\
   AtomaProof.body $input = $expected /\\ $actual <> $expected.
 Proof.
@@ -211,8 +223,8 @@ COQ
     if grep -q '^Axioms:' refusal-assumptions.txt; then
         native_fail 'axioms in native refusal theorem closure'
     fi
-    timeout -k 5 120 "$COQCHK" -silent -Q . '' ScalarSource U8Source SourceBytes AtomaProof \
-        U8Translation NativeTrace NativeRefusal > refusal-coqchk.txt 2>&1
+    timeout -k 5 120 "$COQCHK" -silent -Q . '' "${libraries[@]}" \
+        NativeTrace NativeRefusal > refusal-coqchk.txt 2>&1
     sha256sum -c accepted.sha256 native-build.sha256 build-source.sha256 raw-trace.sha256 compiled-trace.sha256 \
         > refusal-recheck.txt
     sha256sum trace.bin NativeTrace.{v,vo} NativeRefusal.{v,vo} refusal.log refusal-assumptions.{txt,stderr} \
@@ -299,3 +311,131 @@ grep -Fxq 'NATIVE-BYTE-REFUSED: export _start is reserved for the native observe
 echo 'NATIVE-BYTE-FALSIFIER-KILLED observer entry collision after successful source translation'
 
 echo 'NATIVE BYTE GATE PASS: three exports replayed and eight native controls refused; INCOMPLETE'
+
+# A caller and the sibling file it imports are checked as one module.
+import="$pilot/import"
+caller="$import/ascii-lower.zig"
+imported="$import/ascii_helper.zig"
+lower="$work/import-lower"
+bash "$verify" "$caller" "$lower"
+(
+    cd "$lower"
+    sha256sum --quiet -c inputs.sha256
+    jq -e --arg digest "$(native_digest "$imported")" '.schema == "atoma.verify.u8.import/1" and
+        .status == "INCOMPLETE" and .inputs_checked == 256 and .executable_replay == "matched" and
+        .helper_file == "ascii_helper.zig" and .helper_sha256 == $digest' receipt.json > /dev/null
+    # The single-file version passed the direct ASCII oracle above.
+    cmp native/trace.bin "$work/ascii-lower/native/trace.bin"
+)
+
+# Only the helper differs from here on, first by its body and then by a comment.
+if bash "$verify" "$import/mutant/ascii-lower.zig" "$work/import-mutant" > "$work/import-mutant.log" 2>&1; then
+    echo 'FAIL accepted a changed helper body' >&2
+    exit 1
+fi
+grep -Fxq 'SOURCE-COUNTEREXAMPLE input=90 actual=90 expected=122' "$work/import-mutant.log"
+[[ ! -e $work/import-mutant/receipt.json && ! -e $work/import-mutant/replay ]]
+wrong_model_control "$import/mutant/ascii-lower.zig" import-body 'Some (false, true)' import-lower "$import/mutant/ascii_helper.zig"
+
+import_object="$work/import-wrong-object"
+native_prepare "$lower/translation" "$import_object"
+cp -r -- "$import/mutant" "$import_object/mutant"
+native_build "$import_object" mutant/ascii-lower.zig
+native_observe "$import_object"
+expect_native_refusal "$import_object" "$semantic_refusal"
+check_native_counterexample "$import_object" 90 90 122
+
+expect_import_refusal() {
+    local name=$1 reason=$2; shift 2
+    if "$@" > "$work/$name.log" 2>&1; then
+        echo "FAIL accepted $name" >&2
+        exit 1
+    fi
+    grep -Fq -- "$reason" "$work/$name.log" || { cat "$work/$name.log" >&2; exit 1; }
+    [[ ! -e $work/$name/receipt.json ]]
+    printf 'IMPORT-FALSIFIER-KILLED %s\n' "$name"
+}
+edited="$work/edited"
+mkdir "$edited"
+cp -- "$caller" "$edited/"
+{ cat "$imported"; echo '// Equivalent helper with different bytes.'; } > "$edited/ascii_helper.zig"
+stale="$edited/ascii_helper.zig"
+"$ATOMA" source-check "$edited/ascii-lower.zig" > /dev/null
+
+# Old evidence at every stage, with only that comment added to the helper.
+expect_import_refusal import-stale-replay 'REPLAY-REFUSED: proof does not match current source and emitter' \
+    bash "$replay" "$edited/ascii-lower.zig" "$lower/generated.v" "$work/import-stale-replay" "$stale"
+cp -a -- "$lower/translation" "$control_scratch/stale-translation"
+cp -- "$stale" "$control_scratch/stale-translation/"
+expect_import_refusal import-stale-translation 'ascii_helper.zig: FAILED' \
+    native_prepare "$control_scratch/stale-translation" "$work/import-stale-translation"
+grep -Fxq 'NATIVE-BYTE-REFUSED: translation inputs changed' "$work/import-stale-translation.log"
+# A refreshed manifest does not help: the receipt names the helper it checked.
+(
+    cd "$control_scratch/stale-translation"
+    sha256sum ascii_helper.zig > helper.sha256
+    grep -v '  ascii_helper[.]zig$' inputs.sha256 > others.sha256
+    cat others.sha256 helper.sha256 > inputs.sha256
+)
+expect_import_refusal import-stale-receipt 'NATIVE-BYTE-REFUSED: translation receipt does not identify this source and model' \
+    native_prepare "$control_scratch/stale-translation" "$work/import-stale-receipt"
+native_prepare "$lower/translation" "$work/import-stale-build"
+cp -- "$stale" "$work/import-stale-build/"
+expect_import_refusal import-stale-build 'NATIVE-BYTE-REFUSED: accepted inputs changed before build' \
+    native_build "$work/import-stale-build" source.zig
+expect_archive_refusal import-stale-native "$lower/native" ascii_helper.zig "$stale"
+cp -a -- "$lower" "$control_scratch/stale-verify"
+cp -- "$stale" "$control_scratch/stale-verify/"
+expect_import_refusal import-stale-verify 'ascii_helper.zig: FAILED' \
+    env -C "$control_scratch/stale-verify" sha256sum -c inputs.sha256
+# Edit the original helper while a complete run is in progress.
+cat > "$work/editing-emitter" <<'SH'
+#!/usr/bin/env bash
+"$REAL_ATOMA" "$@" || exit
+[[ $1 != source-coq ]] || cp -- "$EDITED_HELPER" "$ORIGINAL_HELPER"
+SH
+chmod +x "$work/editing-emitter"
+mkdir "$work/in-progress"
+cp -- "$caller" "$imported" "$work/in-progress/"
+expect_import_refusal import-edited-during-run 'VERIFY-BYTE-REFUSED: original helper changed' \
+    env REAL_ATOMA="$ATOMA" ATOMA="$work/editing-emitter" EDITED_HELPER="$stale" \
+    ORIGINAL_HELPER="$work/in-progress/ascii_helper.zig" \
+    bash "$verify" "$work/in-progress/ascii-lower.zig" "$work/import-edited-during-run"
+
+# An omitted helper, a helper under another name and an unrelated helper.
+expect_import_refusal import-omitted-replay 'the imported helper could not be read' \
+    bash "$replay" "$caller" "$lower/generated.v" "$work/import-omitted-replay"
+mkdir "$work/import-omitted" "$work/import-renamed"
+expect_refusal "$work/import-omitted" "$caller" "$lower/replay/AtomaProof.vo" 'None'
+cp -- "$imported" "$work/other_helper.zig"
+expect_import_refusal import-renamed-replay 'the imported helper could not be read' \
+    bash "$replay" "$caller" "$lower/generated.v" "$work/import-renamed-replay" "$work/other_helper.zig"
+expect_refusal "$work/import-renamed" "$caller" "$lower/replay/AtomaProof.vo" 'None' "$work/other_helper.zig"
+expect_import_refusal import-unrelated 'REPLAY-REFUSED: the source does not import the supplied helper' \
+    bash "$replay" "$pilot/ascii-lower.zig" "$work/ascii-lower/generated.v" "$work/import-unrelated" "$imported"
+
+# A closed theorem about another helper meets the same contract. The audit
+# restates the helper from source, so the substituted library must fail.
+cat > "$work/other-helper-echidna" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 != --version ]] || exec "$REAL_ECHIDNA" "$@"
+cp "$2" "$2.original"
+sed -e '/^Definition helper /{s/x + 31/x + 30/;s/x + 255/x + 254/;}' \
+    -e '/^Definition body /s/ + 1) mod/ + 2) mod/' "$2.original" > "$2"
+if cmp -s "$2" "$2.original"; then exit 2; fi
+"$REAL_ECHIDNA" "$@"
+mv "$2.original" "$2"
+SH
+chmod +x "$work/other-helper-echidna"
+expect_import_refusal import-other-library 'REPLAY-REFUSED: theorem type or assumption audit failed' \
+    env REAL_ECHIDNA="${ECHIDNA:-echidna}" ECHIDNA="$work/other-helper-echidna" \
+    bash "$replay" "$caller" "$lower/generated.v" "$work/import-other-library" "$imported"
+
+mkdir "$work/oversize"
+cp -- "$caller" "$work/oversize/"
+{ cat "$imported"; printf '// %02100d\n' 0; } > "$work/oversize/ascii_helper.zig"
+expect_import_refusal import-oversize 'VERIFY-BYTE-REFUSED: expected 1..2048 helper bytes' \
+    bash "$verify" "$work/oversize/ascii-lower.zig" "$work/import-oversize"
+
+echo 'IMPORT GATE PASS: one caller and helper verified; a changed body, 7 stale and 7 wrong or missing helpers refused; INCOMPLETE'
