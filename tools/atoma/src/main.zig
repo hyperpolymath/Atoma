@@ -75,6 +75,32 @@ fn sourceReport(comptime fmt: []const u8, args: anytype) void {
     };
 }
 
+/// The sibling file imported by `src`, or null for a single-file module.
+fn readHelper(path: []const u8, src: []const u8, diag: *source.Diagnostic) !?source.HelperFile {
+    const name = try source.importName(gpa, src, diag) orelse return null;
+    var dir = try std.fs.cwd().openDir(std.fs.path.dirname(path) orelse ".", .{});
+    defer dir.close();
+    // A link would make "sibling" depend on who follows it.
+    for ([_][]const u8{ std.fs.path.basename(path), name }) |file| {
+        var target: [std.fs.max_path_bytes]u8 = undefined;
+        if (dir.readLink(file, &target)) |_| {
+            diag.reason = "a module and its helper may not be symbolic links";
+            return error.UnsupportedSource;
+        } else |_| {}
+    }
+    diag.reason = "the imported helper could not be read";
+    return .{ .name = name, .src = try dir.readFileAlloc(gpa, name, 16 << 20) };
+}
+
+fn refuseSource(path: []const u8, src: []const u8, helper: ?source.HelperFile, diag: source.Diagnostic, e: anyerror) noreturn {
+    const loc = diag.location(if (diag.in_helper) helper.?.src else src);
+    sourceReport("SOURCE-REFUSED {s}: {s} at {d}:{d} (byte {d}): {s}\n", .{ if (diag.in_helper) helper.?.name else path, @errorName(e), loc.line, loc.column, diag.offset, diag.reason });
+    std.process.exit(switch (e) {
+        error.UnsupportedSource, error.UnsupportedContract, error.MissingContract => @as(u8, 1),
+        else => @as(u8, 3),
+    });
+}
+
 fn usage() noreturn {
     sayLine("usage: atoma <canon|hash|vc-hash|dk-hash|src-hash|extract|check|vc|source-vc|source-coq|source-coq-audit|source-check|scalar-coq|scalar-coq-audit|equiv|mutate|ops|selftest|version> [args]");
     std.process.exit(2);
@@ -117,14 +143,8 @@ pub fn main() !void {
             std.process.exit(3);
         };
         var diagnostic: source.Diagnostic = .{};
-        const p = source.lower(gpa, src, &diagnostic) catch |e| {
-            const loc = diagnostic.location(src);
-            sourceReport("SOURCE-REFUSED {s}: {s} at {d}:{d} (byte {d}): {s}\n", .{ args[2], @errorName(e), loc.line, loc.column, diagnostic.offset, diagnostic.reason });
-            std.process.exit(switch (e) {
-                error.ParseError, error.OutOfMemory => @as(u8, 3),
-                else => @as(u8, 1),
-            });
-        };
+        const helper = readHelper(args[2], src, &diagnostic) catch |e| refuseSource(args[2], src, null, diagnostic, e);
+        const p = source.lowerModule(gpa, src, helper, &diagnostic) catch |e| refuseSource(args[2], src, helper, diagnostic, e);
         if (!std.mem.eql(u8, cmd, "source-check")) {
             var out = std.Io.Writer.Allocating.init(gpa);
             defer out.deinit();
@@ -138,11 +158,13 @@ pub fn main() !void {
                 std.process.exit(3);
             };
         } else if (p.counterexample()) |x| {
-            sourceReport("SOURCE-COUNTEREXAMPLE input={d} actual={d} expected={d}\n", .{ x, p.body.eval(x), p.contract.expected(x) });
+            sourceReport("SOURCE-COUNTEREXAMPLE input={d} actual={d} expected={d}\n", .{ x, p.eval(x), p.contract.expected(x) });
             std.process.exit(1);
         } else {
-            const hash = std.fmt.bytesToHex(p.source_hash, .lower);
-            sourceReport("SOURCE-PILOT-CHECKED inputs=256 source-blake3:{s}\nSTATUS: INCOMPLETE (Warrant); frontend/compiler refinement unproved\n", .{hash});
+            var identity = std.Io.Writer.Allocating.init(gpa);
+            defer identity.deinit();
+            try p.identity(&identity.writer);
+            sourceReport("SOURCE-PILOT-CHECKED inputs=256 {s}\nSTATUS: INCOMPLETE (Warrant); frontend/compiler refinement unproved\n", .{identity.written()});
         }
     } else if (std.mem.eql(u8, cmd, "canon")) {
         if (args.len != 3) usage();

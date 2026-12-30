@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 # Replay the closed u8 model. Never issues a COMPLETE receipt.
 set -euo pipefail
-[[ $# == 3 ]] || { echo 'usage: atoma-replay.sh SOURCE PROOF NEW_EVIDENCE_DIRECTORY' >&2; exit 2; }
+[[ $# == 3 || $# == 4 ]] || { echo 'usage: atoma-replay.sh SOURCE PROOF NEW_EVIDENCE_DIRECTORY [HELPER]' >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 export ATOMA=${ATOMA:-$root/tools/atoma/zig-out/bin/atoma}
 export ECHIDNA=${ECHIDNA:-echidna} COQC=${COQC:-coqc} COQCHK=${COQCHK:-coqchk}
@@ -26,7 +26,20 @@ out=$(realpath -m "$3")
 mkdir "$out" || fail 'evidence directory must be new'
 cp "$source_path" "$out/source.zig"
 cp "$proof_path" "$out/AtomaProof.v"
-"$ATOMA" source-coq "$out/source.zig" > "$out/regenerated.v"
+# The frontend resolves the import beside the snapshot, so the helper keeps its name.
+helper_file='' helper=()
+if [[ $# == 4 ]]; then
+    [[ -f $4 && ! -L $4 ]] || fail 'the helper must be a regular file'
+    helper_path=$(realpath "$4")
+    helper_file=$(basename "$4")
+    [[ ! -e $out/$helper_file ]] || fail 'the helper name is reserved for the evidence snapshot'
+    cp "$helper_path" "$out/$helper_file"
+    helper=("$helper_file")
+fi
+"$ATOMA" source-coq "$out/source.zig" > "$out/regenerated.v" \
+    || { head -n 1 "$out/regenerated.v" >&2; fail 'the frontend refused the current source'; }
+[[ -z $helper_file || $(head -n 1 "$out/regenerated.v") == *" helper:$helper_file *)" ]] \
+    || fail 'the source does not import the supplied helper'
 cmp -s "$out/AtomaProof.v" "$out/regenerated.v" || fail 'proof does not match current source and emitter'
 cd "$out"
 "$COQC" --version > coqc-version.txt
@@ -60,18 +73,22 @@ timeout -k 5 120 "$COQC" -q -Q . '' Audit.v > assumptions.txt 2> assumptions.std
     || fail 'the theorem is not closed under the global context'
 ! grep -q '^Axioms:' assumptions.txt || fail 'axioms in theorem closure'
 cmp -s "$source_path" source.zig || fail 'source changed during replay'
+[[ -z $helper_file ]] || cmp -s "$helper_path" "$helper_file" || fail 'helper changed during replay'
 cmp -s "$proof_path" AtomaProof.v || fail 'proof changed during replay'
 cmp -s AtomaProof.v regenerated.v || fail 'proof was changed by a subprocess'
-sha256sum source.zig AtomaProof.v AtomaProof.vo Audit.v Audit.vo echidna.json \
+sha256sum source.zig "${helper[@]}" AtomaProof.v AtomaProof.vo Audit.v Audit.vo echidna.json \
     coqchk.txt assumptions.txt coqc-version.txt coqchk-version.txt echidna-version.txt > inputs.sha256
 for tool in "$ATOMA" "$ECHIDNA" "$COQC" "$COQCHK"; do
     sha256sum "$(command -v "$tool")"
 done > tools.sha256
 source_digest=$(sha256sum source.zig | cut -d ' ' -f 1)
 proof_digest=$(sha256sum AtomaProof.v | cut -d ' ' -f 1)
-jq -cnS --arg source "$source_digest" --arg proof "$proof_digest" \
+helper_record='{}'
+[[ -z $helper_file ]] || helper_record=$(jq -cn --arg file "$helper_file" --arg digest "$(sha256sum "$helper_file" | cut -d ' ' -f 1)" \
+    '{schema:"atoma.replay.u8.import/1",helper_file:$file,helper_sha256:$digest}')
+jq -cnS --arg source "$source_digest" --arg proof "$proof_digest" --argjson helper "$helper_record" \
     '{schema:"atoma.replay.u8/1",status:"INCOMPLETE",scope:"source-derived finite u8 model",
       source_sha256:$source,proof_sha256:$proof,echidna:"verified",coqchk:"checked",
-      assumptions:[],refinement:"unproved"}' > receipt.json.tmp
+      assumptions:[],refinement:"unproved"} + $helper' > receipt.json.tmp
 mv receipt.json.tmp receipt.json
 echo 'REPLAY-MODEL-CHECKED: ECHIDNA + coqchk; INCOMPLETE, Zig refinement unproved'

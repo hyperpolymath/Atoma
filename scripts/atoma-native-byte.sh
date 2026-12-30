@@ -6,9 +6,14 @@
 native_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 native_flags=(-target x86_64-linux-musl -mcpu=baseline -O Debug -fllvm -fno-lto)
 native_libraries=(ScalarSource U8Source SourceBytes AtomaProof U8Translation NativeTrace U8Native)
+native_import_libraries=(ScalarSource U8Source U8Import SourceBytes HelperBytes AtomaProof U8ImportTranslation NativeTrace U8ImportNative)
 native_translation_files=(
     source.zig AtomaProof.vo ScalarSource.{v,vo} U8Source.{v,vo}
     SourceBytes.{v,vo} U8Translation.{v,vo} assumptions.txt assumptions.stderr coqchk.txt
+)
+native_import_files=(
+    source.zig AtomaProof.vo ScalarSource.{v,vo} U8Source.{v,vo} U8Import.{v,vo}
+    SourceBytes.{v,vo} HelperBytes.{v,vo} U8ImportTranslation.{v,vo} assumptions.txt assumptions.stderr coqchk.txt
 )
 
 native_fail() { echo "NATIVE-BYTE-REFUSED: $*" >&2; exit 1; }
@@ -20,12 +25,30 @@ native_tool() {
 
 native_digest() { sha256sum -- "$1" | cut -d ' ' -f 1; }
 
+# The imported file that a receipt names, or nothing for a single-file module.
+native_helper() {
+    local name
+    name=$(jq -r '.helper_file // ""' "$1") || native_fail 'unreadable receipt'
+    [[ -z $name || $name =~ ^[A-Za-z_]+\.zig$ ]] || native_fail 'the receipt names an unsupported helper'
+    printf '%s' "$name"
+}
+
+# The receipt fields that a helper adds, or an empty object.
+native_helper_record() {
+    [[ -n $2 ]] || { printf '{}'; return; }
+    jq -cn --arg schema "$1" --arg file "$2" --arg digest "$(native_digest "$2")" \
+        '{schema:$schema,helper_file:$file,helper_sha256:$digest}'
+}
+
 native_check_translation() {
+    local helper
+    helper=$(native_helper translation-receipt.json)
     sha256sum -c translation-inputs.sha256 > translation-recheck.txt \
         || { cat translation-recheck.txt >&2; native_fail 'translation inputs changed'; }
-    jq -e -s --arg source "$(native_digest source.zig)" --arg model "$(native_digest AtomaProof.vo)" '
+    jq -e -s --arg source "$(native_digest source.zig)" --arg model "$(native_digest AtomaProof.vo)" \
+        --argjson helper "$(native_helper_record atoma.translation.u8.import/1 "$helper")" '
       length == 1 and (.[0] |
-        .schema == "atoma.translation.u8/1" and .status == "INCOMPLETE" and
+        . == . + ({schema:"atoma.translation.u8/1"} + $helper) and .status == "INCOMPLETE" and
         .inputs_checked == 256 and .source_sha256 == $source and .model_sha256 == $model and
         .coqchk == "checked" and .assumptions == [] and .zig_compiler_refinement == "unproved")
     ' translation-receipt.json > /dev/null || native_fail 'translation receipt does not identify this source and model'
@@ -34,22 +57,29 @@ native_check_translation() {
 native_prepare() (
     local translation=$1 out=$2
     mkdir -- "$out" || native_fail 'evidence directory must be new'
-    local file
-    for file in "${native_translation_files[@]}"; do
+    local file helper capsule=U8Native.v files=("${native_translation_files[@]}")
+    helper=$(native_helper "$translation/receipt.json")
+    if [[ -n $helper ]]; then
+        capsule=U8ImportNative.v
+        files=("${native_import_files[@]}" "$helper")
+        # Generated beside the snapshot later on.
+        [[ $helper != observer.zig ]] || native_fail 'the helper name is reserved for the native observer'
+    fi
+    for file in "${files[@]}"; do
         cp -- "$translation/$file" "$out/$file"
     done
     cp -- "$translation/inputs.sha256" "$out/translation-inputs.sha256"
     cp -- "$translation/receipt.json" "$out/translation-receipt.json"
-    cp -- "$native_root/verification/atoma/consumer/coq/U8Native.v" "$out/U8Native.v"
+    cp -- "$native_root/verification/atoma/consumer/coq/$capsule" "$out/$capsule"
     cp -- "$native_root/examples/atoma/source-u8/native-observer.zig" "$out/observer-template.zig"
     cd "$out"
     native_check_translation
-    sha256sum "${native_translation_files[@]}" translation-{inputs.sha256,receipt.json,recheck.txt} \
-        observer-template.zig U8Native.v > accepted.sha256
+    sha256sum "${files[@]}" translation-{inputs.sha256,receipt.json,recheck.txt} \
+        observer-template.zig "$capsule" > accepted.sha256
 )
 
 native_build() (
-    local out=$1 build_source=$2 zig elf coqc coqchk symbol
+    local out=$1 build_source=$2 zig elf coqc coqchk symbol helper compiled
     zig=$(native_tool "${ZIG:-zig}")
     elf=$(native_tool readelf)
     coqc=$(native_tool "${COQC:-coqc}")
@@ -67,7 +97,11 @@ native_build() (
         printf 'zig build-obj observer.zig %s -femit-bin=observer.o\n' "${native_flags[*]}"
         printf 'zig build-exe observer.o export.o %s -static -femit-bin=native-observer\n' "${native_flags[*]}"
     } > build-commands.txt
-    sha256sum -- "$build_source" > build-source.sha256
+    # The compiler reads the helper beside the source that imports it.
+    compiled=("$build_source")
+    helper=$(native_helper translation-receipt.json)
+    [[ -z $helper ]] || compiled+=("$(dirname -- "$build_source")/$helper")
+    sha256sum -- "${compiled[@]}" > build-source.sha256
     timeout -k 5 120 "$zig" build-obj "$build_source" "${native_flags[@]}" -femit-bin=export.o \
         > export-build.log 2>&1 || { cat export-build.log >&2; native_fail 'export build failed'; }
     "$elf" --wide --file-header --syms export.o > export-elf.txt
@@ -161,10 +195,14 @@ native_check_trace_encoding() {
 }
 
 native_prove() (
-    local coqc coqchk
+    local coqc coqchk capsule=U8Native libraries=("${native_libraries[@]}")
     coqc=$(native_tool "${COQC:-coqc}")
     coqchk=$(native_tool "${COQCHK:-coqchk}")
     cd "$1"
+    if [[ -n $(native_helper translation-receipt.json) ]]; then
+        capsule=U8ImportNative
+        libraries=("${native_import_libraries[@]}")
+    fi
     native_trace_source > NativeTrace.v
     native_check_trace_encoding
     sha256sum -c accepted.sha256 > /dev/null || native_fail 'accepted inputs changed before proof'
@@ -173,56 +211,65 @@ native_prove() (
     timeout -k 5 120 "$coqc" -q -Q . '' NativeTrace.v > trace-coqc.log 2>&1 \
         || { cat trace-coqc.log >&2; native_fail 'could not compile trace data'; }
     sha256sum NativeTrace.vo > compiled-trace.sha256
-    timeout -k 5 120 "$coqc" -q -Q . '' U8Native.v > native-assumptions.txt 2> native-assumptions.stderr \
+    timeout -k 5 120 "$coqc" -q -Q . '' "$capsule.v" > native-assumptions.txt 2> native-assumptions.stderr \
         || { cat native-assumptions.stderr >&2; native_fail 'trace or export does not agree with the validated model and source'; }
-    [[ -s U8Native.vo ]] || native_fail 'missing compiled native capsule'
+    [[ -s $capsule.vo ]] || native_fail 'missing compiled native capsule'
     [[ $(grep -c '^Closed under the global context$' native-assumptions.txt) == 3 ]] \
         || native_fail 'native theorems are not closed'
     ! grep -q '^Axioms:' native-assumptions.txt || native_fail 'axioms in native theorem closure'
-    timeout -k 5 120 "$coqchk" -silent -Q . '' "${native_libraries[@]}" > native-coqchk.txt 2>&1 \
+    timeout -k 5 120 "$coqchk" -silent -Q . '' "${libraries[@]}" > native-coqchk.txt 2>&1 \
         || { cat native-coqchk.txt >&2; native_fail 'compiled native kernel check failed'; }
     sha256sum -c accepted.sha256 native-build.sha256 build-source.sha256 raw-trace.sha256 compiled-trace.sha256 \
         > native-recheck.txt || native_fail 'inputs changed during native proof'
 )
 
 native_receipt() (
+    local helper capsule=U8Native
     cd "$1"
+    helper=$(native_helper translation-receipt.json)
+    [[ -z $helper ]] || capsule=U8ImportNative
     cat accepted.sha256 native-build.sha256 raw-trace.sha256 compiled-trace.sha256 > inputs.sha256
     sha256sum accepted.sha256 native-build.sha256 raw-trace.sha256 compiled-trace.sha256 build-source.sha256 \
-        link-inputs.sha256 trace-coqc.log U8Native.vo native-assumptions.{txt,stderr} \
+        link-inputs.sha256 trace-coqc.log "$capsule.vo" native-assumptions.{txt,stderr} \
         native-coqchk.txt native-recheck.txt >> inputs.sha256
     sha256sum -c --quiet inputs.sha256 || native_fail 'inputs changed before receipt'
     jq -cnS --arg manifest "$(native_digest inputs.sha256)" \
         --arg source "$(native_digest source.zig)" --arg model "$(native_digest AtomaProof.vo)" \
         --arg binary "$(native_digest native-observer)" --arg trace "$(native_digest trace.bin)" \
-        --arg symbol "$(cat export-symbol.txt)" '
+        --arg symbol "$(cat export-symbol.txt)" \
+        --argjson helper "$(native_helper_record atoma.native.u8.import/1 "$helper")" '
         {schema:"atoma.native.u8/1",status:"INCOMPLETE",inputs_checked:256,
          scope:"observed outputs of the compiled C ABI export agree with the validated byte model",
          zig_version:"0.15.2",target:"x86_64-linux-musl",cpu:"baseline",mode:"Debug",
          linkage:"static",libc_linked:false,elf_interpreter:null,elf_needed:[],
          export_symbol:$symbol,source_sha256:$source,model_sha256:$model,
          executable_sha256:$binary,trace_sha256:$trace,manifest_sha256:$manifest,
-         coqchk:"checked",assumptions:[],zig_compiler_refinement:"unproved"}
+         coqchk:"checked",assumptions:[],zig_compiler_refinement:"unproved"} + $helper
     ' > receipt.json.tmp
     mv -- receipt.json.tmp receipt.json
     echo 'NATIVE-BYTE-CHECKED: captured and kernel-checked 256 inputs; INCOMPLETE'
 )
 
 native_replay() (
-    local coqchk scratch
+    local coqchk scratch helper libraries=("${native_libraries[@]}")
     coqchk=$(native_tool "${COQCHK:-coqchk}")
     cd "$1"
     [[ $(uname -sm) == 'Linux x86_64' ]] || native_fail 'x86-64 Linux execution is required'
     jq -e -s --arg manifest "$(native_digest inputs.sha256)" '
       length == 1 and (.[0] |
-        .schema == "atoma.native.u8/1" and .status == "INCOMPLETE" and
+        (.schema == "atoma.native.u8/1" or .schema == "atoma.native.u8.import/1") and .status == "INCOMPLETE" and
         .inputs_checked == 256 and .manifest_sha256 == $manifest and
         .coqchk == "checked" and .assumptions == [] and .zig_compiler_refinement == "unproved")
     ' receipt.json > /dev/null || native_fail 'receipt does not identify the evidence manifest'
     sha256sum -c inputs.sha256 >&2 || native_fail 'archived inputs changed'
+    # The digests above bind the translation receipt, which decides the profile.
+    helper=$(native_helper translation-receipt.json)
+    [[ -z $helper ]] || libraries=("${native_import_libraries[@]}")
     jq -e --arg source "$(native_digest source.zig)" --arg model "$(native_digest AtomaProof.vo)" \
         --arg binary "$(native_digest native-observer)" --arg trace "$(native_digest trace.bin)" \
-        --arg symbol "$(cat export-symbol.txt)" '
+        --arg symbol "$(cat export-symbol.txt)" \
+        --argjson helper "$(native_helper_record atoma.native.u8.import/1 "$helper")" '
+        . == . + ({schema:"atoma.native.u8/1"} + $helper) and
         .source_sha256 == $source and .model_sha256 == $model and .executable_sha256 == $binary and
         .trace_sha256 == $trace and .export_symbol == $symbol and .zig_version == "0.15.2" and
         .target == "x86_64-linux-musl" and .cpu == "baseline" and .mode == "Debug" and
@@ -236,7 +283,7 @@ native_replay() (
     [[ $(grep -c '^Closed under the global context$' native-assumptions.txt) == 3 ]] \
         || native_fail 'archived assumption audit is incomplete'
     ! grep -q '^Axioms:' native-assumptions.txt || native_fail 'axioms in archived native theorem closure'
-    timeout -k 5 120 "$coqchk" -silent -Q . '' "${native_libraries[@]}" \
+    timeout -k 5 120 "$coqchk" -silent -Q . '' "${libraries[@]}" \
         || native_fail 'archived native kernel check failed'
     # Artifact downloads do not retain execute permissions. Never alter the archive.
     cp -- native-observer "$scratch/native-observer"

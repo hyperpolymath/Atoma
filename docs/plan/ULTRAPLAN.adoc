@@ -68,8 +68,9 @@ qualified the baseline through the bounded Proven decoder on `6ac074e`.
 The experimental 0.2.0-beta.1 candidate adds one conditional to the byte
 profile. Require independent body and contract checks, a concrete boundary
 counterexample, all 256 native outputs, rejected substitutions and both
-pilots on the candidate. The next R2 increment should bind a caller to a
-specific helper and reject a changed import even when the caller is identical.
+pilots on the candidate. The 0.3.0-beta.1 increment binds a byte caller to one
+imported helper and rejects a changed helper even when the caller is identical.
+Helper contracts, transitive imports and several calls remain open in R2.
 R3 still needs framing and lifetime preservation across stateful operations.
 
 All applicable rows must pass on the release commit. They are conjunctive
