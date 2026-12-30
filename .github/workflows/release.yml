@@ -71,16 +71,13 @@ jobs:
         uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: 'release/*.tar.gz'
+      # The preinstalled CLI: this repository's action allowlist refuses
+      # third-party release actions, and that refusal stops the whole run.
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3.1.0
-        with:
-          body_path: release/NOTES
-          files: |
-            release/*.tar.gz
-            release/SHA256SUMS
-          fail_on_unmatched_files: true
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: false
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          options=(--verify-tag --title "$GITHUB_REF_NAME" --notes-file release/NOTES)
+          [[ $GITHUB_REF_NAME != *-* ]] || options+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" release/*.tar.gz release/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" "${options[@]}"
