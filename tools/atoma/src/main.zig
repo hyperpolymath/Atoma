@@ -31,7 +31,7 @@ const source = @import("source.zig");
 const scalar = @import("scalar.zig");
 
 /// scripts/atoma-release.sh refuses a release unless every other record agrees.
-pub const version = "0.2.0-beta.1";
+pub const version = "0.3.0-beta.1";
 
 const gpa = std.heap.page_allocator;
 

@@ -25,7 +25,7 @@ mod provision 'build/just/provision.just'
 project := "atoma"
 OWNER := "hyperpolymath"
 REPO := "atoma"
-version := "0.2.0-beta.1"
+version := "0.3.0-beta.1"
 tier := "infrastructure"  # 1 | 2 | infrastructure
 
 # ═══════════════════════════════════════════════════════════════════════════════
