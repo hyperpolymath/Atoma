@@ -51,7 +51,7 @@ of an admitted function against its contract. It does not replay proofs.
 
 == Try a conditional byte function
 
-The experimental `0.2.0-beta.1` candidate checks a closed Zig export against
+The experimental beta checks a closed Zig export against
 its own postcondition. On x86-64 Linux with the pinned replay tools installed,
 run these commands from the repository root.
 

@@ -19,7 +19,7 @@ requires fresh evidence for the ASCII case conversion, altered bounds,
 substituted model and substituted native export.
 Stateful pointer lifetimes and general compiler refinement remain open.
 
-== Next: one imported helper (0.3.0-beta.1, unreleased)
+== One imported helper (0.3.0-beta.1)
 
 The checked boundary now extends to a byte export that calls the one function
 of one imported sibling file, once and with its own parameter. Both files are
@@ -27,9 +27,9 @@ interpreted from their bytes, compiled together and compared at all 256 inputs.
 Evidence binds both files, and a change to the helper alone, even a comment,
 invalidates it. See
 link:../decisions/ATOMA-BYTE-TRANSLATION.adoc#imported-helper[the exact grammar, refusals and limits].
-Hosted evidence with the pinned ECHIDNA and Coq 8.18 is still required before
-release. Helper contracts, transitive imports, several calls and wider types
-remain open.
+https://github.com/hyperpolymath/Atoma/actions/runs/52837309727[Run 52837309727]
+passed the soundness gate on `6aa720e` with the pinned ECHIDNA and Coq 8.18.
+Helper contracts, transitive imports, several calls and wider types remain open.
 
 == Earlier evidence
 

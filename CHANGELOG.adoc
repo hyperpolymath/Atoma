@@ -6,7 +6,7 @@ The format is based on https://keepachangelog.com/en/1.1.0/[Keep a
 Changelog], and this project adheres to
 https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
-=== 0.3.0-beta.1 (unreleased)
+=== 0.3.0-beta.1 (2026-12-31)
 
 * A closed byte export may import one sibling file and call its one public
   function once with its own parameter. The frontend, solver and Coq
